@@ -1,12 +1,23 @@
 [build]
-builder = "NIXPACKS"
-buildCommand = "pip install -r api/requirements.txt && cd frontend && npm install && npm run build"
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
 
 [deploy]
 startCommand = "uvicorn api.main:app --host 0.0.0.0 --port $PORT"
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 3
 
-[environments.production.variables]
-ALLOWED_ORIGINS = "https://your-domain.up.railway.app"
-TOKEN_HOURS = "24"
+# ── Environment variables to set in Railway dashboard ─────────────────────
+# DATABASE_URL       → Supabase connection string
+# SECRET_KEY         → random 64-char hex
+# FAL_KEY            → fal.ai key
+# GROQ_KEY           → groq key
+# ELEVENLABS_KEY     → elevenlabs key
+# PEXELS_KEY         → pexels key
+# R2_ACCOUNT_ID      → cloudflare account id
+# R2_ACCESS_KEY_ID   → R2 key id
+# R2_SECRET_ACCESS_KEY → R2 secret
+# R2_BUCKET_NAME     → bucket name
+# R2_PUBLIC_URL      → public CDN URL (optional)
+# ALLOWED_ORIGINS    → https://persona-studio.homivis.com
+# NIXPACKS_NO_CACHE  → 1
