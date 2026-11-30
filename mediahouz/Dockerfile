@@ -14,14 +14,17 @@ FROM python:3.11-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libpq-dev \
+    libpq5 \
     gcc \
+    python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Python deps
+# Python deps — install psycopg2-binary first to catch any issues early
 COPY api/requirements.txt ./api/requirements.txt
-RUN pip install --no-cache-dir -r api/requirements.txt
+RUN pip install --no-cache-dir psycopg2-binary && \
+    pip install --no-cache-dir -r api/requirements.txt
 
 # Copy API source
 COPY api/ ./api/
