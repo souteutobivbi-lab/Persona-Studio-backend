@@ -30,8 +30,11 @@ async function request(method, path, body, opts = {}) {
 
   if (res.status === 401) {
     clearToken()
-    window.location.href = '/'
-    return
+    // Only redirect if this isn't the hydration check itself
+    if (!path.includes('/api/auth/me')) {
+      window.location.href = '/'
+    }
+    throw new Error('Unauthorized')
   }
 
   const data = await res.json().catch(() => ({}))
