@@ -7,23 +7,25 @@ uvicorn[standard]==0.32.1
 
 # --- Database ---
 sqlmodel==0.0.21
-# SQLite driver is built-in; for Postgres on Railway add:
-# psycopg2-binary==2.9.10
+psycopg2-binary==2.9.10   # Postgres driver for Supabase / Railway
 
 # --- Auth ---
 python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
+passlib==1.7.4
+bcrypt==4.0.1
 python-multipart==0.0.12   # needed for OAuth2PasswordRequestForm
 
-# --- HTTP (for internal calls if needed) ---
+# --- Storage ---
+boto3==1.35.86             # Cloudflare R2 (S3-compatible)
+
+# --- HTTP ---
 httpx==0.28.0
 
-# --- AI / generation (already installed on the pipeline machine) ---
-# fal-client, openai, groq — expected to be in PIPELINE_ROOT's venv
-# List them here so Railway installs them too:
+# --- AI / generation (also expected in PIPELINE_ROOT's venv) ---
 fal-client==0.5.9
 openai==1.57.4
 groq==0.13.0
+elevenlabs==1.14.0         # ElevenLabs TTS
 
 # --- Utilities ---
 python-dotenv==1.0.1
