@@ -1,0 +1,133 @@
+"""
+api/routes/scripts.py
+Save, list, edit, delete user scripts.
+"""
+from __future__ import annotations
+import json
+import sys
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlmodel import Session, select
+
+from ..db import Script, get_session
+from ..auth import User, get_current_user
+
+router = APIRouter(prefix="/api/scripts", tags=["scripts"])
+
+PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[3]))
+SKILL_DIR     = Path(os.getenv("SKILL_DIR", PIPELINE_ROOT))
+
+
+class ScriptCreate(BaseModel):
+    name:        str
+    niche:       str
+    mode:        str = "cinematic"
+    skill_sheet: str = ""
+    location:    str = ""
+    situation:   str = ""
+    persona_id:  Optional[int] = None
+
+
+class ScriptUpdate(BaseModel):
+    name:       Optional[str]  = None
+    scenes_json: Optional[str] = None
+
+
+@router.post("/generate")
+def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """Generate a new script from a skill sheet and save it."""
+    sheet_path = SKILL_DIR / body.skill_sheet
+    if not sheet_path.exists():
+        raise HTTPException(400, f"Skill sheet not found: {body.skill_sheet}")
+
+    if str(PIPELINE_ROOT) not in sys.path:
+        sys.path.insert(0, str(PIPELINE_ROOT))
+        sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
+
+    if body.mode == "narrative_comedy":
+        from comedy_script_writer import write_comedy_script
+        scenes = write_comedy_script(sheet_path, situation=body.situation)
+    else:
+        from skill_script_writer import write_skill_script
+        scenes = write_skill_script(sheet_path, location=body.location)
+
+    script = Script(
+        user_id=user.id,
+        persona_id=body.persona_id,
+        name=body.name,
+        niche=body.niche,
+        mode=body.mode,
+        scenes_json=json.dumps(scenes),
+        skill_sheet=body.skill_sheet,
+    )
+    session.add(script); session.commit(); session.refresh(script)
+    return {"script_id": script.id, "name": script.name, "scenes": scenes}
+
+
+@router.post("")
+def save_script(body: dict, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """Save a pre-written script (scenes already provided)."""
+    script = Script(
+        user_id=user.id,
+        name=body.get("name", "Untitled script"),
+        niche=body.get("niche", ""),
+        mode=body.get("mode", "cinematic"),
+        scenes_json=json.dumps(body.get("scenes", [])),
+        skill_sheet=body.get("skill_sheet", ""),
+    )
+    session.add(script); session.commit(); session.refresh(script)
+    return {"script_id": script.id}
+
+
+@router.get("")
+def list_scripts(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    scripts = session.exec(select(Script).where(Script.user_id == user.id).order_by(Script.updated_at.desc())).all()
+    return [
+        {
+            "script_id":  s.id,
+            "name":       s.name,
+            "niche":      s.niche,
+            "mode":       s.mode,
+            "skill_sheet": s.skill_sheet,
+            "scenes":     json.loads(s.scenes_json),
+            "created_at": s.created_at,
+            "updated_at": s.updated_at,
+        }
+        for s in scripts
+    ]
+
+
+@router.get("/{script_id}")
+def get_script(script_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    s = session.get(Script, script_id)
+    if not s or s.user_id != user.id:
+        raise HTTPException(404, "Script not found")
+    return {"script_id": s.id, "name": s.name, "niche": s.niche, "mode": s.mode, "scenes": json.loads(s.scenes_json)}
+
+
+@router.patch("/{script_id}")
+def update_script(script_id: int, body: ScriptUpdate, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    s = session.get(Script, script_id)
+    if not s or s.user_id != user.id:
+        raise HTTPException(404, "Script not found")
+    if body.name is not None:
+        s.name = body.name
+    if body.scenes_json is not None:
+        s.scenes_json = body.scenes_json
+    s.updated_at = datetime.utcnow()
+    session.add(s); session.commit()
+    return {"script_id": s.id, "updated": True}
+
+
+@router.delete("/{script_id}")
+def delete_script(script_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    s = session.get(Script, script_id)
+    if not s or s.user_id != user.id:
+        raise HTTPException(404, "Script not found")
+    session.delete(s); session.commit()
+    return {"deleted": script_id}
