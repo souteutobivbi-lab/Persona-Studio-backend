@@ -4,8 +4,8 @@ Database setup. Uses Supabase Postgres in production, SQLite locally.
 
 Priority order for connection:
   1. DATABASE_URL env var (explicit, overrides everything)
-  2. SUPABASE_URL + SUPABASE_DB_PASSWORD  → constructs Postgres URI automatically
-  3. sqlite:///./mediahouz.db             → local dev fallback
+  2. SUPABASE_URL + SUPABASE_DB_PASSWORD  â†’ constructs Postgres URI automatically
+  3. sqlite:///./mediahouz.db             â†’ local dev fallback
 """
 from __future__ import annotations
 import os
@@ -23,7 +23,7 @@ def _build_database_url() -> str:
 
     # 2. Construct from Supabase vars
     supabase_url = os.getenv("SUPABASE_URL", "")          # e.g. https://abcdef.supabase.co
-    db_password  = os.getenv("SUPABASE_DB_PASSWORD", "")  # Supabase dashboard → Settings → Database
+    db_password  = os.getenv("SUPABASE_DB_PASSWORD", "")  # Supabase dashboard â†’ Settings â†’ Database
 
     if supabase_url and db_password:
         # Extract project ref from URL: https://[ref].supabase.co
@@ -40,7 +40,7 @@ _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite"
 engine = create_engine(DATABASE_URL, connect_args=_connect_args)
 
 
-# ── MODELS ──────────────────────────────────────────────────────────────────
+# â”€â”€ MODELS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class User(SQLModel, table=True):
     id:           Optional[int] = Field(default=None, primary_key=True)
@@ -72,7 +72,7 @@ class Persona(SQLModel, table=True):
     signature_situations: str   = "[]"   # JSON list
     recurring_prop: str         = ""
     skillsheet_id: Optional[int] = None
-        avatar_color: str           = "linear-gradient(135deg,#9b59b6,#6c3483)"
+    avatar_color:          str           = "linear-gradient(135deg,#9b59b6,#6c3483)"
     created_at:   datetime       = Field(default_factory=datetime.utcnow)
 
 
@@ -121,7 +121,7 @@ class SkillSheet(SQLModel, table=True):
     user_id:     Optional[int] = Field(default=None, index=True)  # None = system template
     name:        str
     niche:       str
-    emoji:       str            = "🎬"
+    emoji:       str            = "ðŸŽ¬"
     content:     str            = ""   # the full skill sheet text
     is_template: bool           = True  # False once a user has customised it
     created_at:  datetime       = Field(default_factory=datetime.utcnow)
@@ -134,12 +134,12 @@ class Template(SQLModel, table=True):
     niche:        str
     description:  str
     skill_sheet:  str            # filename in skill_sheets/ directory
-    emoji:        str            = "🎬"
+    emoji:        str            = "ðŸŽ¬"
     is_featured:  bool           = False
     sort_order:   int            = 0
 
 
-# ── HELPERS ─────────────────────────────────────────────────────────────────
+# â”€â”€ HELPERS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def create_db():
     SQLModel.metadata.create_all(engine)
@@ -157,10 +157,10 @@ def seed_skill_sheets(session: Session):
 
     system_sheets = [
         SkillSheet(
-            name="Luxury Real Estate — Victoria",
+            name="Luxury Real Estate â€” Victoria",
             niche="Luxury Real Estate",
-            emoji="🏛️",
-            content="""# Luxury Real Estate — Victoria Sterling
+            emoji="ðŸ›ï¸",
+            content="""# Luxury Real Estate â€” Victoria Sterling
 
 ## Character
 victoria_sterling, sophisticated British woman aged 52, dark brown hair slicked back, warm brown skin, dark eyes, diamond necklace, silver watch, elegant camel luxury coat
@@ -173,7 +173,7 @@ Cinematic, golden hour lighting, luxury aesthetic, 35mm film look, rich warm ton
 
 ## Scene structure
 - Hook (4s): Victoria stands confidently in [luxury property exterior or grand entrance], direct to camera, calm authority
-- Core (8s): Victoria walks slowly through [principal room — living room, kitchen or master suite], observing with quiet authority, slightly turned
+- Core (8s): Victoria walks slowly through [principal room â€” living room, kitchen or master suite], observing with quiet authority, slightly turned
 - CTA (6s): Victoria faces camera directly, slight knowing smile, final message delivered with conviction
 
 ## Setting suggestions
@@ -192,7 +192,7 @@ Short sentences. Never rushed. Aspirational without being boastful.
         SkillSheet(
             name="Fitness & Discipline",
             niche="Fitness & Motivation",
-            emoji="💪",
+            emoji="ðŸ’ª",
             content="""# Fitness & Discipline
 
 ## Character
@@ -205,7 +205,7 @@ athletic person in premium workout wear, determined expression, strong posture, 
 High contrast, cool tones, clean minimal aesthetic, strong directional light, editorial fitness
 
 ## Scene structure
-- Hook (4s): Character in starting position — pre-workout, early morning, lacing shoes or chalking hands. Direct to camera.
+- Hook (4s): Character in starting position â€” pre-workout, early morning, lacing shoes or chalking hands. Direct to camera.
 - Core (8s): Character mid-movement or mid-set, fully committed. Sweat, effort, real work.
 - CTA (6s): Character at rest post-effort, calm and grounded. Speaks with earned authority.
 
@@ -225,7 +225,7 @@ Short punchy sentences. First person. Present tense.
         SkillSheet(
             name="Travel & Lifestyle",
             niche="Travel & Lifestyle",
-            emoji="✈️",
+            emoji="âœˆï¸",
             content="""# Travel & Lifestyle
 
 ## Character
@@ -238,8 +238,8 @@ well-travelled person, relaxed confidence, effortlessly stylish, luggage or loca
 Warm natural tones, travel editorial, golden hour, wide establishing shots, intimate close details
 
 ## Scene structure
-- Hook (4s): Arrival moment — stepping off, looking out from a viewpoint, or first glimpse of an iconic location. Wonder, not performance.
-- Core (8s): Exploring a local scene — market stall, cobbled street, café terrace, viewpoint. Unhurried.
+- Hook (4s): Arrival moment â€” stepping off, looking out from a viewpoint, or first glimpse of an iconic location. Wonder, not performance.
+- Core (8s): Exploring a local scene â€” market stall, cobbled street, cafÃ© terrace, viewpoint. Unhurried.
 - CTA (6s): Character in a beautiful setting, speaking directly. The personal reflection or recommendation.
 
 ## Setting suggestions
@@ -258,7 +258,7 @@ Conversational. Like texting a close friend what they absolutely must do.
         SkillSheet(
             name="Business & Mindset",
             niche="Business & Mindset",
-            emoji="📈",
+            emoji="ðŸ“ˆ",
             content="""# Business & Mindset
 
 ## Character
@@ -272,7 +272,7 @@ Clean editorial, neutral tones, architectural backgrounds, deliberate framing, p
 
 ## Scene structure
 - Hook (4s): Character at desk, in meeting room, or walking purposefully through city. Stops. Looks at camera. The setup.
-- Core (8s): Character in their element — presenting an idea, working, or in a moment of clarity. The payoff.
+- Core (8s): Character in their element â€” presenting an idea, working, or in a moment of clarity. The payoff.
 - CTA (6s): Character direct to camera. The lesson, the challenge, the invitation to act.
 
 ## Setting suggestions
@@ -284,14 +284,14 @@ Gets to the point in the first three words.
 
 ## Example hooks
 - "Here is the thing nobody tells you about scaling."
-- "I turned down a £2 million deal last week. Here is why."
+- "I turned down a Â£2 million deal last week. Here is why."
 - "Stop optimising. Start deciding."
 """,
         ),
         SkillSheet(
             name="Food & Dining",
             niche="Food & Dining",
-            emoji="🍽️",
+            emoji="ðŸ½ï¸",
             content="""# Food & Dining
 
 ## Character
@@ -305,7 +305,7 @@ Warm rich tones, candlelight or natural window light, close texture shots, edito
 
 ## Scene structure
 - Hook (4s): Arrival at a table, first look at a dish, or the moment something comes out of the oven. The anticipation.
-- Core (8s): The dish up close — steam, texture, colour. Character interacting with the food or the setting.
+- Core (8s): The dish up close â€” steam, texture, colour. Character interacting with the food or the setting.
 - CTA (6s): Character looks up from the plate. The verdict. The recommendation.
 
 ## Setting suggestions
@@ -313,7 +313,7 @@ Intimate restaurant table with candlelight, open kitchen pass, marble kitchen co
 
 ## Voiceover tone
 Sensory, specific, enthusiastic without being breathless. Names ingredients and techniques.
-Makes the viewer hungry. Personal and specific — not generic food content.
+Makes the viewer hungry. Personal and specific â€” not generic food content.
 
 ## Example hooks
 - "I have eaten in 40 countries. This is the best thing I have ever put in my mouth."
@@ -324,7 +324,7 @@ Makes the viewer hungry. Personal and specific — not generic food content.
         SkillSheet(
             name="Relatable Comedy",
             niche="Comedy",
-            emoji="😂",
+            emoji="ðŸ˜‚",
             content="""# Relatable Comedy
 
 ## Character
@@ -334,7 +334,7 @@ everyday person in ordinary setting, deadpan expression, timing is everything, m
 (set when you train your persona's LoRA)
 
 ## Visual style
-Clean natural light, ordinary domestic or public settings, nothing too polished — the realness is the joke
+Clean natural light, ordinary domestic or public settings, nothing too polished â€” the realness is the joke
 
 ## Scene structure
 - Hook (4s): The setup. Character in a recognisable situation. No punchline yet. The audience knows what's coming.
@@ -367,14 +367,14 @@ def seed_templates(session: Session):
     if session.exec(select(Template)).first():
         return
     defaults = [
-        Template(name="Luxury Mansion",    niche="Real Estate",  description="Cinematic driveway approach, showpiece interior, master suite, outdoor infinity pool.", skill_sheet="luxury_mansion_skill_sheet.txt",    emoji="🏛️", is_featured=True, sort_order=1),
-        Template(name="Beachfront Villa",  niche="Real Estate",  description="Coastal arrival, ocean-front living room, master with sea view, private beach terrace.", skill_sheet="luxury_mansion_skill_sheet.txt",   emoji="🌊", sort_order=2),
-        Template(name="City Penthouse",    niche="Real Estate",  description="Urban skyline arrival, open-plan living, floor-to-ceiling glass, rooftop at dusk.", skill_sheet="luxury_mansion_skill_sheet.txt",        emoji="🏙️", sort_order=3),
-        Template(name="Relatable Comedy",  niche="Comedy",       description="Setup → Attempt → Turn → Deadpan punchline. The gym bag. The unopened book.", skill_sheet="relatable_comedy_skill_sheet.txt",         emoji="😂", is_featured=True, sort_order=4),
-        Template(name="Vivienne — Self Worth", niche="Motivation", description="Relationships, self-worth and motivation for the woman choosing herself.", skill_sheet="vivienne_skill_sheet.txt",                   emoji="💫", sort_order=5),
-        Template(name="Travel Destination", niche="Travel",      description="Cinematic arrival, iconic landmark, hidden local scene, golden hour wide.", skill_sheet="luxury_mansion_skill_sheet.txt",               emoji="✈️", sort_order=6),
-        Template(name="Fitness Discipline", niche="Fitness",     description="Early rise, the work, the discipline gap, earned rest.", skill_sheet="luxury_mansion_skill_sheet.txt",                                  emoji="💪", sort_order=7),
-        Template(name="Fine Dining Scene",  niche="Food",        description="Arrival, table composition, the dish, the moment of quiet satisfaction.", skill_sheet="luxury_mansion_skill_sheet.txt",                 emoji="🍽️", sort_order=8),
+        Template(name="Luxury Mansion",    niche="Real Estate",  description="Cinematic driveway approach, showpiece interior, master suite, outdoor infinity pool.", skill_sheet="luxury_mansion_skill_sheet.txt",    emoji="ðŸ›ï¸", is_featured=True, sort_order=1),
+        Template(name="Beachfront Villa",  niche="Real Estate",  description="Coastal arrival, ocean-front living room, master with sea view, private beach terrace.", skill_sheet="luxury_mansion_skill_sheet.txt",   emoji="ðŸŒŠ", sort_order=2),
+        Template(name="City Penthouse",    niche="Real Estate",  description="Urban skyline arrival, open-plan living, floor-to-ceiling glass, rooftop at dusk.", skill_sheet="luxury_mansion_skill_sheet.txt",        emoji="ðŸ™ï¸", sort_order=3),
+        Template(name="Relatable Comedy",  niche="Comedy",       description="Setup â†’ Attempt â†’ Turn â†’ Deadpan punchline. The gym bag. The unopened book.", skill_sheet="relatable_comedy_skill_sheet.txt",         emoji="ðŸ˜‚", is_featured=True, sort_order=4),
+        Template(name="Vivienne â€” Self Worth", niche="Motivation", description="Relationships, self-worth and motivation for the woman choosing herself.", skill_sheet="vivienne_skill_sheet.txt",                   emoji="ðŸ’«", sort_order=5),
+        Template(name="Travel Destination", niche="Travel",      description="Cinematic arrival, iconic landmark, hidden local scene, golden hour wide.", skill_sheet="luxury_mansion_skill_sheet.txt",               emoji="âœˆï¸", sort_order=6),
+        Template(name="Fitness Discipline", niche="Fitness",     description="Early rise, the work, the discipline gap, earned rest.", skill_sheet="luxury_mansion_skill_sheet.txt",                                  emoji="ðŸ’ª", sort_order=7),
+        Template(name="Fine Dining Scene",  niche="Food",        description="Arrival, table composition, the dish, the moment of quiet satisfaction.", skill_sheet="luxury_mansion_skill_sheet.txt",                 emoji="ðŸ½ï¸", sort_order=8),
     ]
     for t in defaults:
         session.add(t)
