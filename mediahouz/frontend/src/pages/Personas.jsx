@@ -382,9 +382,7 @@ export default function Personas() {
               )}
 
               <div className="persona-card-footer">
-              <label style={{cursor:"pointer",fontSize:"20px",padding:"4px 10px",borderRadius:"50%",background:"#f3f4f6",border:"1px solid #ddd",display:"inline-flex",alignItems:"center"}} title="Upload photos">
-                ??<input type="file" multiple accept="image/*" style={{display:"none"}} onChange={(e)=>uploadRefImages(p.id,e.target.files)} />
-              </label>
+              <label style={{cursor:"pointer",padding:"4px 12px",borderRadius:"20px",background:"#f3f4f6",border:"1px solid #ddd",fontSize:"13px",fontWeight:"500"}}>+ Photos<input type="file" multiple accept="image/*" style={{display:"none"}} onChange={(e)=>uploadRefImages(p.id,e.target.files)} /></label>
                 <div className="lora-status-row">
                   {p.lora_training_status === 'none' && p.ref_image_urls && p.ref_image_urls.length > 0 && (
                     <button className="train-lora-btn" onClick={() => trainLora(p.id)}>Train LoRA</button>
@@ -439,5 +437,6 @@ export default function Personas() {
     </div>
   )
 }
+
 
 

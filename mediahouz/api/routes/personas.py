@@ -410,19 +410,11 @@ def lora_training_status(
 @router.get("/{pid}/ref-image")
 def proxy_ref_image(pid: int, db: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
     from fastapi.responses import Response as FastAPIResponse
-    from urllib.parse import urlparse
     p = db.exec(select(Persona).where(Persona.id == pid, Persona.user_id == current_user.id)).first()
     if not p or not (p.ref_image_urls or []):
         raise HTTPException(status_code=404, detail="No image")
     raw = p.ref_image_urls[0]
-    parsed = urlparse(raw)
-    parts = parsed.path.lstrip("/").split("/", 1)
-    bucket, key = parts[0], parts[1]
-    s3 = boto3.client("s3",
-        endpoint_url=os.getenv("R2_ENDPOINT_URL"),
-        aws_access_key_id=os.getenv("R2_ACCESS_KEY_ID"),
-        aws_secret_access_key=os.getenv("R2_SECRET_ACCESS_KEY"),
-        config=Config(signature_version="s3v4"),
-    )
-    obj = s3.get_object(Bucket=bucket, Key=key)
+    key = raw.split(f"{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/")[-1]
+    obj = _r2_client().get_object(Bucket=R2_BUCKET_NAME, Key=key)
     return FastAPIResponse(content=obj["Body"].read(), media_type=obj.get("ContentType","image/jpeg"))
+
