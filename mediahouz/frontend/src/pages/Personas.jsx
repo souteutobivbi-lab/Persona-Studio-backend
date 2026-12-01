@@ -378,7 +378,7 @@ export default function Personas() {
               </div>
 
               {p.ref_image_urls && p.ref_image_urls.length > 0 && (
-                <img src={`/api/personas/${p.id}/ref-image`} alt="ref" className="persona-ref-img" />
+                <img src={`/api/personas/${p.id}/ref-image?t=${p.updated_at || p.id}`} alt="ref" className="persona-ref-img" />
               )}
 
               <div className="persona-card-footer">
@@ -437,6 +437,7 @@ export default function Personas() {
     </div>
   )
 }
+
 
 
 
