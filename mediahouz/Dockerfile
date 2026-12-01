@@ -1,4 +1,5 @@
-# ── Stage 1: build React frontend ────────────────────────────────────────────
+# cache-bust: 1
+# â”€â”€ Stage 1: build React frontend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 FROM node:20-slim AS frontend-builder
 
 WORKDIR /app/frontend
@@ -7,7 +8,7 @@ RUN npm install
 COPY frontend/ ./
 RUN npm run build
 
-# ── Stage 2: Python API + compiled frontend ───────────────────────────────────
+# â”€â”€ Stage 2: Python API + compiled frontend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 FROM python:3.11-slim
 
 # System deps (ffmpeg for video assembly, libpq for psycopg2)
@@ -21,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Python deps — install psycopg2-binary first to catch any issues early
+# Python deps â€” install psycopg2-binary first to catch any issues early
 COPY api/requirements.txt ./api/requirements.txt
 RUN pip install --no-cache-dir psycopg2-binary && \
     pip install --no-cache-dir -r api/requirements.txt
