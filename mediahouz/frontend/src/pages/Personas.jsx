@@ -94,7 +94,7 @@ export default function Personas() {
         method: 'POST', headers: authHeaders(), body: fd
       });
     }
-    loadPersonas();
+    fetchPersonas();
   }
   async function trainLora(personaId) {
     if (!confirm('Start LoRA training for this persona? This takes ~2 minutes and costs ~$2.')) return
@@ -437,6 +437,8 @@ export default function Personas() {
     </div>
   )
 }
+
+
 
 
 
