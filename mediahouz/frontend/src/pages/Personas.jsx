@@ -66,10 +66,12 @@ export default function Personas() {
 
   useEffect(() => { fetchPersonas(); fetchVoices() }, [])
 
+  const authHeaders = () => ({ 'Authorization': 'Bearer ' + localStorage.getItem('mh_token') })
+
   async function fetchPersonas() {
     setLoading(true)
     try {
-      const r = await fetch('/api/personas', { credentials: 'include' })
+      const r = await fetch('/api/personas', { headers: authHeaders() })
       if (r.ok) setPersonas(await r.json())
     } catch {}
     setLoading(false)
@@ -77,7 +79,7 @@ export default function Personas() {
 
   async function fetchVoices() {
     try {
-      const r = await fetch('/api/personas/voices', { credentials: 'include' })
+      const r = await fetch('/api/personas/voices', { headers: authHeaders() })
       if (r.ok) setVoices(await r.json())
     } catch {}
   }
@@ -85,7 +87,7 @@ export default function Personas() {
   async function trainLora(personaId) {
     if (!confirm('Start LoRA training for this persona? This takes ~2 minutes and costs ~$2.')) return
     await fetch('/api/personas/' + personaId + '/train-lora', {
-      method: 'POST', credentials: 'include'
+      method: 'POST', headers: authHeaders()
     })
     alert('LoRA training started! It will run in the background.')
     fetchPersonas()
@@ -134,8 +136,8 @@ export default function Personas() {
       }
 
       const r = await fetch('/api/personas', {
-        method: 'POST', credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(body),
       })
       if (!r.ok) { const d = await r.json(); throw new Error(d.detail || 'Save failed') }
@@ -147,7 +149,7 @@ export default function Personas() {
         fd.append('niche', niche)
         fd.append('content', form.skillsheet_content)
         fd.append('persona_id', persona.id)
-        await fetch('/api/skillsheets', { method: 'POST', credentials: 'include', body: fd })
+        await fetch('/api/skillsheets', { method: 'POST', headers: authHeaders(), body: fd })
       }
 
       setWizardOpen(false)
