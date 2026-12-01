@@ -99,6 +99,15 @@ export default function Personas() {
     set('skillsheet_name', file.name)
   }
 
+  async function trainLora(personaId) {
+    if (!confirm('Start LoRA training for this persona? This takes ~2 minutes and costs ~$2.')) return
+    await fetch('/api/personas/' + personaId + '/train-lora', {
+      method: 'POST', credentials: 'include'
+    })
+    alert('LoRA training started! It will run in the background.')
+    fetchPersonas()
+  }
+
   function canNext() {
     if (step === 0) return form.name.trim() && form.niche && (form.niche !== 'Other' || form.niche_custom.trim())
     if (step === 1) return form.audience.trim()
@@ -133,6 +142,20 @@ export default function Personas() {
         fd.append('persona_id', persona.id)
         await fetch('/api/skillsheets', { method: 'POST', credentials: 'include', body: fd })
       }
+      // Upload reference images to server
+      if (form.ref_images.length > 0) {
+        const fd = new FormData()
+        for (const blobUrl of form.ref_images) {
+          const res = await fetch(blobUrl)
+          const blob = await res.blob()
+          fd.append('files', blob, 'ref.jpg')
+        }
+        await fetch('/api/personas/' + persona.id + '/character-images', {
+          method: 'POST', credentials: 'include', body: fd
+        })
+        // LoRA training is NOT started automatically — user triggers it from the persona card
+      }
+
       setWizardOpen(false); fetchPersonas()
     } catch (e) { setError(e.message) }
     setSaving(false)
@@ -245,6 +268,14 @@ export default function Personas() {
               <input ref={imgRef} type="file" accept="image/*" multiple hidden onChange={handleImageUpload} />
             </div>
           </div>
+          <div className="lora-note" style={{marginTop:'1rem'}}>
+            {form.ref_images.length > 0
+              ? <p>✓ {form.ref_images.length} image(s) uploaded. After creation, LoRA training will start automatically to lock this persona's face and body across all content.{" "}
+                  <span className="lora-cost-badge" title="Powered by Replicate FLUX trainer. Runs in under 2 minutes on an H200 GPU — typically under $2 per persona.">ⓘ ~$2 · ~2 min</span>
+                </p>
+              : <p className="lora-warning">Add reference images above to enable LoRA training for a consistent face and body.</p>
+            }
+          </div>
         </div>
       )
       case 4: return (
@@ -257,15 +288,6 @@ export default function Personas() {
                 className={'style-chip' + (form.lora_style === s ? ' selected' : '')}
                 onClick={() => set('lora_style', s)}>{s}</button>
             ))}
-          </div>
-          <div className="lora-note">
-            {form.ref_images.length > 0
-              ? <p>
-                  ✓ LoRA training will start automatically after creation using your {form.ref_images.length} reference image(s). This locks the persona's face and body across all generated content.{" "}
-                  <span className="lora-cost-badge" title="Powered by Replicate FLUX trainer. Runs in under 2 minutes on an H200 GPU — typically under $2 per persona.">ⓘ ~$2 · ~2 min</span>
-                </p>
-              : <p>No reference images uploaded — go back to Character to add some, or the persona will use text-to-video without a fixed face.</p>
-            }
           </div>
         </div>
       )
@@ -332,6 +354,12 @@ export default function Personas() {
               <div className="persona-info">
                 <h3 className="persona-name">{p.name}</h3>
                 <span className="persona-niche">{p.niche}</span>
+                {p.lora_training_status === 'none' && p.ref_image_urls && p.ref_image_urls.length > 0 && (
+                  <button className="train-lora-btn" onClick={() => trainLora(p.id)}>Train LoRA</button>
+                )}
+                {p.lora_training_status === 'training' && <span className="lora-status training">⏳ Training…</span>}
+                {p.lora_training_status === 'ready' && <span className="lora-status ready">✓ LoRA ready</span>}
+                {p.lora_training_status === 'failed' && <span className="lora-status failed">✗ Training failed</span>}
               </div>
             </div>
           ))}
