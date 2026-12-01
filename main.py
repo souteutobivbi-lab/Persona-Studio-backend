@@ -1,4 +1,4 @@
-import asyncio, os, random, subprocess, uuid, json
+﻿import asyncio, os, random, subprocess, uuid, json
 from pathlib import Path
 from fastapi import FastAPI, Form, UploadFile, File, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, HTMLResponse
@@ -314,7 +314,7 @@ WRITING MANDATE - this overrides all generic defaults:
 - Each script must end with ONE line the viewer will screenshot, save, or send to someone they love
 """
 
-    # Skill sheet defines its own structure � suppress generic niche override
+    # Skill sheet defines its own structure ï¿½ suppress generic niche override
     if has_custom_script_structure:
         niche_note = ""
 
@@ -980,6 +980,7 @@ async def generate_video(
     script: Optional[str] = Form(None),
     caption_style: Optional[str] = Form(None),
     preroll: bool = Form(False),
+    scene_model: str = Form("minimax-h3-lite"),  # h3 lite, minimax-turbo, minimax-h3
     lora_url: str = Form(""),
     trigger_word: str = Form(""),
 ):
@@ -997,10 +998,16 @@ async def generate_video(
     if bg_music and bg_music in MUSIC_TRACKS:
         music_path = str(MUSIC_DIR / MUSIC_TRACKS[bg_music]["file"])
         print(f"[{jid}] Background music: {bg_music}")
-    asyncio.create_task(run_video_pipeline(jid, str(portrait_path), str(audio_path), scene_path, music_path, script_text=script, caption_style=caption_style, preroll=preroll, lora_url=lora_url, trigger_word=trigger_word))
+    asyncio.create_task(run_video_pipeline(jid, str(portrait_path), str(audio_path), scene_path, music_path, script_text=script, caption_style=caption_style, preroll=preroll, scene_model=scene_model, lora_url=lora_url, trigger_word=trigger_word))
     return {"job_id": jid, "status": "running"}
 
-async def run_video_pipeline(jid, portrait_path, audio_path, scene_path=None, music_path=None, script_text=None, caption_style=None, preroll=False, lora_url="", trigger_word=""):
+SCENE_MODEL_MAP = {
+    "minimax-h3-lite":  "minimax/h3/image-to-video",
+    "minimax-turbo":    "minimax/h3-max-turbo/image-to-video",
+    "minimax-h3":       "minimax/h3-max/image-to-video",
+}
+
+async def run_video_pipeline(jid, portrait_path, audio_path, scene_path=None, music_path=None, script_text=None, caption_style=None, preroll=False, scene_model="minimax-h3-lite", lora_url="", trigger_word=""):
     try:
         import fal_client
         from PIL import Image
@@ -1065,7 +1072,7 @@ async def run_video_pipeline(jid, portrait_path, audio_path, scene_path=None, mu
                         "Her world: warm London interiors, terracotta and cream tones, lush tropical plants, afternoon golden light, contemporary open-plan spaces with wooden floors and floor-to-ceiling windows, cream upholstered chairs, home offices with trailing plants and books.\n\n"
                         f"Script topic: {script_text[:200] if script_text else 'relationships and self-worth'}\n\n"
                         "Write ONE 4-second cinematic opening shot (12-18 words). "
-                        "Set in Vivienne's warm London world � arriving at a beautiful home, an entrance hall, a light-filled living room, or a lush interior. "
+                        "Set in Vivienne's warm London world ï¿½ arriving at a beautiful home, an entrance hall, a light-filled living room, or a lush interior. "
                         "Slow camera movement. Warm cinematic light. Vertical 9:16 frame. "
                         "Return ONLY the shot description, nothing else, no quotes."
                     )}],
@@ -1112,11 +1119,13 @@ async def run_video_pipeline(jid, portrait_path, audio_path, scene_path=None, mu
                             print(f"[{jid}] Pre-roll frame ready: {str(first_frame_url)[:60]}")
                     except Exception as _fe:
                         print(f"[{jid}] LoRA frame failed (falling back to text-to-video): {_fe}")
+                _scene_endpoint = SCENE_MODEL_MAP.get(scene_model, "minimax/h3/image-to-video")
                 _minimax_args = {"prompt": scene_prompt, "duration": 4, "aspect_ratio": "9:16"}
                 if first_frame_url:
                     _minimax_args["first_frame_image"] = first_frame_url
+                print(f"[{jid}] Scene model: {scene_model} → {_scene_endpoint}")
                 pr_result = fal_client.subscribe(
-                    "fal-ai/minimax/video-01",
+                    _scene_endpoint,
                     arguments=_minimax_args
                 )
                 pr_url = (pr_result.get("video") or {}).get("url") or pr_result.get("url")
@@ -2115,3 +2124,68 @@ async def delete_script(sid: str, authorization: str = Header(None)):
 
 
 
+
+
+
+# ═══ CINEMATIC PIPELINE ════════════════════════════════════════════════
+import sys as _sys
+from pathlib import Path as _Path
+_BR = _Path(__file__).parent
+if str(_BR) not in _sys.path: _sys.path.insert(0, str(_BR))
+from cinematic.script_writer  import write_script        as _cw
+from cinematic.clip_generator import generate_all_clips  as _cg
+from cinematic.assembler      import assemble             as _ca
+from cinematic.publisher      import publish_all          as _cp
+
+async def run_cinematic_pipeline(jid,prompt,style,aspect_ratio,num_scenes,music_path,burn_captions,use_pro,reference_image_url,publish_to,caption):
+    import asyncio as _aio
+    clips_dir  = _Path(f"/tmp/cinematic/{jid}/clips"); clips_dir.mkdir(parents=True,exist_ok=True)
+    out_dir    = _Path(OUTPUT_DIR); out_dir.mkdir(parents=True,exist_ok=True)
+    out_path   = out_dir / f"cinematic_{jid}.mp4"
+    def _p(s,n): set_job(jid,{"status":"running","stage":s,"progress":n})
+    try:
+        _p("writing_script",5)
+        scenes = _cw(prompt,style=style,num_scenes=num_scenes)
+        set_job(jid,{"scenes":scenes})
+        _p("generating_clips",15)
+        loop  = _aio.get_event_loop()
+        clips = await loop.run_in_executor(None,lambda:_cg(scenes,output_dir=clips_dir,aspect_ratio=aspect_ratio,use_pro=use_pro,reference_image_url=reference_image_url or None))
+        _p("assembling",75)
+        music = _Path(music_path) if music_path and _Path(music_path).exists() else None
+        final = await loop.run_in_executor(None,lambda:_ca(clips=clips,scenes=scenes,output_path=out_path,aspect_ratio=aspect_ratio,music_path=music,burn_captions=burn_captions))
+        _p("uploading",88)
+        with open(final,"rb") as _f: pub_url = fal_client.upload(_f,content_type="video/mp4")
+        pub_res = {}
+        if publish_to:
+            _p("publishing",93)
+            pub_res = _cp(video_path=final,caption=caption or f"{prompt} #cinematic #mediahouz",title=prompt[:100],video_public_url=pub_url,platforms=publish_to)
+        set_job(jid,{"status":"done","stage":"complete","progress":100,"output":str(final),"output_url":pub_url,"scenes":scenes,"published":pub_res})
+    except Exception as _e:
+        import traceback as _tb
+        set_job(jid,{"status":"error","error":str(_e),"trace":_tb.format_exc()[-2000:]})
+        print(f"[cinematic:{jid}] ERROR: {_e}")
+
+@app.post("/generate-cinematic")
+async def generate_cinematic(prompt:str=Form(...),style:str=Form("cinematic"),aspect_ratio:str=Form("9:16"),num_scenes:int=Form(5),music_track:str=Form(""),burn_captions:bool=Form(False),use_pro:bool=Form(True),reference_image_url:str=Form(""),publish_to:str=Form(""),caption:str=Form("")):
+    import uuid as _u, asyncio as _a2
+    jid = str(_u.uuid4())[:8]
+    mp  = f"/app/static/music/{MUSIC_TRACKS[music_track]}" if music_track and music_track in MUSIC_TRACKS else ""
+    pl  = [p.strip() for p in publish_to.split(",") if p.strip()]
+    set_job(jid,{"status":"queued","stage":"queued","progress":0,"prompt":prompt,"type":"cinematic"})
+    _a2.create_task(run_cinematic_pipeline(jid,prompt,style,aspect_ratio,num_scenes,mp,burn_captions,use_pro,reference_image_url,pl,caption))
+    return {"job_id":jid,"status":"queued"}
+
+@app.get("/cinematic-status/{job_id}")
+async def cinematic_status(job_id:str):
+    j=get_job(job_id); return j if j else {"error":"not found"}
+
+@app.get("/cinematic-download/{job_id}")
+async def cinematic_download(job_id:str):
+    from fastapi.responses import FileResponse as _FR
+    j=get_job(job_id)
+    if not j: return {"error":"not found"}
+    if j.get("status")!="done": return {"error":"not ready","status":j.get("status")}
+    o=j.get("output")
+    if not o or not _Path(o).exists(): return {"error":"output missing"}
+    return _FR(o,media_type="video/mp4",filename=f"mediahouz-cinematic-{job_id}.mp4")
+# ═══ END CINEMATIC PIPELINE ════════════════════════════════════════════════

@@ -1,0 +1,47 @@
+[
+  {
+    "index": 0,
+    "visual_prompt": "A massive silverback gorilla moves slowly through a lush jungle, pushing aside broad green leaves. He stops in front of a wild pepper plant covered in bright red chilli peppers. He tilts his enormous head, studying the plant. He reaches out one huge hand and plucks a single red pepper with surprising gentleness. He holds it up close to his face, examining it.",
+    "duration": 6,
+    "camera_move": "slow push-in",
+    "mood": "mysterious",
+    "audio_note": "quiet jungle ambience, soft breeze, distant birds, gentle leaf rustle",
+    "narration": "He found it. Small. Red. Innocent looking."
+  },
+  {
+    "index": 1,
+    "visual_prompt": "Extreme close-up of the silverback gorilla's face. He sniffs the red pepper slowly, nostrils flaring wide. Then pops the whole pepper into his mouth and chews once. His eyes go wide with immediate shock. He freezes completely. His massive hand rises slowly to fan his gaping mouth. Pure panic spreads across his face.",
+    "duration": 6,
+    "camera_move": "static",
+    "mood": "tense",
+    "audio_note": "dead silence then sudden rapid heavy breathing, sharp intake of breath",
+    "narration": "Then the fire woke up inside him."
+  },
+  {
+    "index": 2,
+    "visual_prompt": "The silverback gorilla explodes into a full sprint through dense jungle undergrowth. He crashes through ferns and low branches, sending a flock of birds erupting into the sky. His movement is powerful and completely panicked. Leaves and debris fly in his wake. The jungle shakes around him.",
+    "duration": 6,
+    "camera_move": "tracking shot",
+    "mood": "energetic",
+    "audio_note": "thundering footsteps, crashing vegetation, birds scattering, branches snapping",
+    "narration": "He ran. The jungle had no choice but to move."
+  },
+  {
+    "index": 3,
+    "visual_prompt": "The gorilla bursts out of the treeline and launches into a massive belly-flop into a wide jungle river. An enormous white splash erupts around him. He resurfaces instantly, gulping water frantically with both cupped hands, eyes squeezed shut in desperate relief. Golden light dances across the churning water.",
+    "duration": 6,
+    "camera_move": "slow pull-out",
+    "mood": "dramatic",
+    "audio_note": "thunderous water splash, desperate gulping, river current, slow relief",
+    "narration": "Only the river could save him now."
+  },
+  {
+    "index": 4,
+    "visual_prompt": "Wide shot. Three other gorillas sit in a perfect row on a mossy log at the riverbank, watching in total silence. One slowly turns to look at the others. Nobody speaks. One scratches his head. The dripping gorilla sits in the river, humiliated. The jungle resumes its quiet dignity.",
+    "duration": 5,
+    "camera_move": "static",
+    "mood": "serene",
+    "audio_note": "gentle river, soft jungle ambience, single distant bird call",
+    "narration": "The jungle watched. As it always does."
+  }
+]

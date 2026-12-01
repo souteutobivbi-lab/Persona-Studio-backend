@@ -1735,10 +1735,26 @@ textarea.inp{resize:vertical;min-height:68px;line-height:1.5;}
 
             </div>
 
-            <label id="prerollToggle" style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:10px;cursor:pointer;user-select:none;">
-              <input type="checkbox" id="prerollCheck" style="accent-color:var(--purple);width:14px;height:14px;">
+            <label id="prerollToggle" style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-bottom:6px;cursor:pointer;user-select:none;">
+              <input type="checkbox" id="prerollCheck" style="accent-color:var(--purple);width:14px;height:14px;" onchange="document.getElementById('sceneModelPicker').style.display=this.checked?'flex':'none'">
               Cinematic pre-roll &middot; 4s scene intro before talking head
             </label>
+            <!-- Scene model picker (shown when pre-roll is checked) -->
+            <div id="sceneModelPicker" style="display:none;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px 10px;background:rgba(255,255,255,.04);border-radius:10px;">
+              <div style="width:100%;font-size:10px;color:var(--muted);letter-spacing:.5px;margin-bottom:4px;">SCENE MODEL</div>
+              <label id="sm-lite" onclick="setSceneModel(this,'minimax-h3-lite')" style="display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;border:1.5px solid var(--purple);background:var(--p3);cursor:pointer;font-size:11px;font-weight:600;">
+                <input type="radio" name="sceneModel" value="minimax-h3-lite" checked style="display:none;">
+                MiniMax H3 Lite <span style="margin-left:4px;padding:1px 5px;background:rgba(34,197,94,.18);color:#22c55e;border-radius:4px;font-size:9px;font-weight:700;">50% OFF</span>
+              </label>
+              <label id="sm-turbo" onclick="setSceneModel(this,'minimax-turbo')" style="display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;border:1.5px solid var(--border2);background:transparent;cursor:pointer;font-size:11px;font-weight:600;">
+                <input type="radio" name="sceneModel" value="minimax-turbo" style="display:none;">
+                MiniMax H3 Turbo <span style="margin-left:4px;padding:1px 5px;background:rgba(34,197,94,.18);color:#22c55e;border-radius:4px;font-size:9px;font-weight:700;">50% OFF</span>
+              </label>
+              <label id="sm-max" onclick="setSceneModel(this,'minimax-h3')" style="display:flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;border:1.5px solid var(--border2);background:transparent;cursor:pointer;font-size:11px;font-weight:600;">
+                <input type="radio" name="sceneModel" value="minimax-h3" style="display:none;">
+                MiniMax H3 Max
+              </label>
+            </div>
             <button class="gen-btn" id="mainGenBtn" onclick="startGen()">✦ Generate video</button>
 
             <button class="btn ghost" id="cancelGenBtn" style="width:100%;margin-top:6px;display:none;" onclick="cancelGen()">◈ Cancel</button>
@@ -7104,6 +7120,17 @@ async function genPortraits10(){
 
 let pollIv=null;
 
+function setSceneModel(el, val){
+  // Update radio + highlight
+  document.querySelectorAll('#sceneModelPicker label').forEach(l=>{
+    l.style.border='1.5px solid var(--border2)';
+    l.style.background='transparent';
+  });
+  el.style.border='1.5px solid var(--purple)';
+  el.style.background='var(--p3)';
+  el.querySelector('input').checked=true;
+}
+
 function cancelGen(){
 
   if(pollIv)clearInterval(pollIv);pollIv=null;
@@ -7171,6 +7198,8 @@ async function startGen(){
 
     if(bgMusicEl&&bgMusicEl.value) fd.append('bg_music',bgMusicEl.value);
     if(document.getElementById('prerollCheck')?.checked) fd.append('preroll','true');
+    const sceneModelEl = document.querySelector('input[name="sceneModel"]:checked');
+    if(sceneModelEl) fd.append('scene_model', sceneModelEl.value);
 
     const r=await fetch(`${API()}/generate-video`,{method:'POST',body:fd});const d=await r.json();
 

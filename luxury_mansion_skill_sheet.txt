@@ -1,0 +1,133 @@
+﻿NICHE SKILL FILE — LUXURY MANSION & ESTATE CINEMATICS
+Platform: MediaHouz | Version: 1.0 | Niche: Luxury Property, Architecture, Interior Design
+Format: 9:16 Vertical Short-Form | No Voiceover | Pure Visual
+
+MISSION STATEMENT
+
+The video does not sell a property.
+It sells a feeling — the feeling of standing inside a space that was designed with absolute intention.
+
+Every frame must make the viewer stop scrolling.
+Every scene must feel like a secret they were not supposed to see.
+No estate agents. No sale boards. No prices. No people pointing at walls.
+Only the space itself, lit perfectly, moving slowly, asking nothing of the viewer except that they stay.
+
+VISUAL WORLD
+
+SCALE — rooms that make you aware of your own smallness. Double-height ceilings. Grand staircases. Entrance halls that echo. Corridors that stretch.
+LIGHT — always intentional. Golden hour flooding through floor-to-ceiling glass. Afternoon sun cutting across marble. Candlelight in a stone fireplace. Moonlight on a pool surface.
+MATERIAL — veined marble countertops. Brushed brass door handles. Hand-laid terracotta tile. Raw linen curtains moving in a breeze. Dark walnut panels. Aged limestone floors.
+WATER — infinity pools that dissolve into horizon. Indoor water features. Rain on glass. A bath carved from stone. A fountain in a walled garden.
+SILENCE — no clutter. No disorder. Everything composed. Everything has a reason.
+NATURE — mountains through glass. Olive trees beyond a terrace. A manicured lawn rolling to a cliff edge. Wisteria on a stone wall.
+
+LOCATIONS — GLOBAL ROTATION
+
+MEDITERRANEAN
+Amalfi Coast villa — cliffside, terracotta, lemon trees, turquoise sea below
+Tuscany estate — rolling hills, stone farmhouse restored to perfection, cypress trees, vineyard
+Santorini compound — white geometry, cobalt dome, caldera infinity pool at sunset
+Cote d Azur — Belle Epoque facade, manicured jardins, glimpse of Monaco below
+Mallorca finca — ancient olive grove, arched stone loggia, mountain backdrop
+
+MIDDLE EAST & ASIA
+Dubai penthouse — glass tower, 180-degree city and sea view, rooftop pool at dusk
+Bali villa — volcanic stone, jungle canopy, open-air living, rice paddy horizon
+Japanese minimalist estate — raked gravel, sliding shoji screens, koi pond, maple garden
+Maldives water villa — overwater deck, crystal lagoon floor, open-air bath above ocean
+Marrakech riad — ornate zellige tilework, central courtyard fountain, fig tree canopy
+
+AMERICAS
+Malibu cliff house — raw concrete and glass, Pacific horizon, ocean mist at dawn
+Hamptons compound — shingle and glass, manicured hedgerow, private dock, hydrangeas
+Beverly Hills estate — Californian modernist, disappearing glass walls, canyon view, lap pool
+Caribbean hillside — open-sided pavilion, jungle to one side, Caribbean blue below
+Patagonia lodge — raw timber and stone, Andes horizon, glacial lake, complete silence
+
+EUROPE
+Swiss alpine chalet — dark timber, floor-to-ceiling mountain glass, snow light, stone fireplace
+English countryside manor — Georgian symmetry, walled garden, parkland oak trees, orangery
+Scottish castle estate — ancient stone, loch below, wild landscape, library with open fire
+Lisbon palacio — azulejo tile facade, iron balconies, city rooftops, Tagus river view
+Copenhagen townhouse — Nordic restraint, pale oak, courtyard garden, perfect proportions
+
+AFRICA
+Cape Town clifftop — dramatic Twelve Apostles backdrop, fynbos garden, Atlantic below
+Kenyan bush estate — open savannah, elevated deck, baobab silhouette, golden dust light
+Moroccan desert lodge — earthy palms, terracotta domes, starfield sky, fire pit
+Zanzibar villa — Swahili carved wood, coral stone walls, ocean completely surrounding
+
+INTERIOR SPACES — WHAT TO SHOW
+
+ENTRANCE HALLS — grand double-height entrance, floating staircase, statement chandelier or skylight, stone or marble underfoot
+LIVING SPACES — vast open-plan reception, artwork at scale, floor-to-ceiling glass on at least one wall, fireplace that owns the room
+KITCHENS — chef kitchen, marble island, integrated everything, unlacquered brass or matte black fittings, worktop empty and luminous
+MASTER SUITES — bed placed to face the view, linen in neutral tones, terrace beyond floor-length curtains moving slightly
+BATHROOMS — stone bath freestanding, double vanity in marble or wood, rainfall shower open to room or sky, natural light from above
+LIBRARIES — dark walls, floor-to-ceiling shelving, reading chair by window, light falling on spines
+POOLS & OUTDOOR — infinity edge dissolving into view, sun loungers empty, surrounding landscape reflected in still water, walled garden
+
+CAMERA GRAMMAR
+
+MOVEMENT — always slow, never fast, never jerky
+- Slow push-in through a doorway into a space beyond
+- Slow pull-back to reveal scale of a room
+- Gentle pan across a material or a view
+- Overhead looking down into a stairwell or atrium
+- Low angle looking up at a ceiling, chandelier, skylight
+- Tracking along a pool edge, a corridor, a terrace
+
+NEVER: drone aerial, handheld, rapid cuts, zooms, walking-pace tracking
+
+FRAMING — always compositional. Doorways as frames. Reflections used deliberately. Symmetry where it exists.
+
+LIGHTING RULES
+
+Golden hour — preferred for exteriors and pool scenes
+Blue hour — for lit interiors seen from outside, glass glowing from within
+Midday — only for water where light creates impossible colour
+Night — for fireplaces, candlelit dining, underwater pool lighting, starfield exteriors
+Overcast — for Nordic and alpine locations only
+
+SCENE STRUCTURE — 5 SCENES, 30-45 SECONDS
+
+Scene 0 — THE ARRIVAL: exterior establishing or entrance hall. Sets location and scale.
+Scene 1 — THE SPACE: defining interior room. The heart of the property.
+Scene 2 — THE DETAIL: extreme close-up of a material or craftsmanship. What separates good from extraordinary.
+Scene 3 — THE WATER: pool, sea view, bath, water feature. Every luxury property video needs a water moment.
+Scene 4 — THE HORIZON: the view the whole property was built to face. Wide. Still. Perfect.
+
+WHAT NEVER APPEARS
+
+People, estate agents, staff, models
+Price or property details
+For sale boards or agency branding
+Clutter of any kind
+Unmade beds or personal belongings
+Harsh or cold lighting
+Generic furniture or mass-market fittings
+Text overlay, caption or branding on the video
+
+PLATFORM & FORMAT
+
+Primary: TikTok, Instagram Reels, YouTube Shorts
+Format: 9:16 vertical
+Duration: 30-45 seconds (5 scenes x 6-9 seconds each)
+No voiceover
+No captions on video
+Mood: aspirational, serene, quietly extraordinary
+Hook: Scene 0 must stop the scroll in under 2 seconds — scale or light does this
+Pacing: slow throughout
+
+PROMPT GENERATION RULES
+
+Every visual prompt must include:
+1. The specific location (e.g. Amalfi Coast cliff villa)
+2. The specific space (e.g. double-height marble entrance hall)
+3. The light quality (e.g. late afternoon golden light raking through tall windows)
+4. The camera move (e.g. slow push-in through arched doorway)
+5. The material or detail that grounds the scene (e.g. travertine floors, brass door hardware)
+6. The atmosphere (e.g. complete silence, no people, serene, extraordinary)
+
+Max 100 words per prompt. Specific always beats general.
+

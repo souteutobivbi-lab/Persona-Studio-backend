@@ -1,0 +1,38 @@
+[
+  {
+    "index": 0,
+    "visual_prompt": "A vast Norse fjord at dawn, mist rolling over steel-grey water. A powerful Viking warrior stands on a wooden longship prow, his long dark hair whipping in the icy wind, wearing fur-lined armour and a weathered iron sword at his hip. The orange sunrise breaks through storm clouds behind him. Low angle shot looking up at him, silhouetted against the burning sky. Cinematic, epic scale.",
+    "duration": 7,
+    "camera_move": "slow push-in",
+    "mood": "dramatic",
+    "audio_note": "crashing waves, howling wind, distant war drums, creaking wooden ship",
+    "narration": "He has sailed through fire and ice. But the battle that breaks him is not fought with swords."
+  },
+  {
+    "index": 1,
+    "visual_prompt": "Inside a great Viking longhouse at night, firelight flickering on carved wooden walls hung with shields and furs. A striking young woman with fierce green eyes, long red braided hair and a silver torc around her neck stands before a crowd of warriors, speaking with authority. The warrior watches her from the shadows, his expression unreadable. Medium shot, warm amber firelight, smoke rising to the raftered ceiling.",
+    "duration": 7,
+    "camera_move": "static",
+    "mood": "mysterious",
+    "audio_note": "crackling fire, low murmuring crowd, distant wolves howling outside",
+    "narration": "She commands men who have never bowed. He cannot look away."
+  },
+  {
+    "index": 2,
+    "visual_prompt": "A snow-covered forest clearing at twilight, tall pine trees heavy with snow. The warrior and the woman face each other alone, breath visible in the frozen air. She holds a drawn dagger, eyes locked on his. He raises both hands slowly, unarmed. Tension crackles between them. Close-up two-shot, faces lit by the last pale light of the dying sun filtering through the trees.",
+    "duration": 7,
+    "camera_move": "slow push-in",
+    "mood": "tense",
+    "audio_note": "dead silence, soft snow falling, a single raven call echoing",
+    "narration": "She has every reason to kill him. He gives her one reason not to."
+  },
+  {
+    "index": 3,
+    "visual_prompt": "The same fjord at golden hour, the longship now anchored. The warrior and the woman stand side by side on the cliff above the water, shoulders nearly touching, watching the horizon together. Neither speaks. The wind moves through her red braids. His hand slowly reaches and covers hers on the cliff edge. Wide cinematic shot, vast sky, tiny human figures against the infinite Norse landscape.",
+    "duration": 7,
+    "camera_move": "slow pull-out",
+    "mood": "melancholic",
+    "audio_note": "gentle wind, soft waves below, a lone female voice humming an old Norse melody",
+    "narration": "The gods write fates in blood and salt. Theirs, they write together."
+  }
+]

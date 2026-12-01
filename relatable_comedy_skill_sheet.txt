@@ -1,0 +1,166 @@
+SKILL SHEET: Relatable Everyday Comedy
+VERSION: 1.0
+NICHE: Comedy & Entertainment
+FORMAT: Short-form vertical video (TikTok / Instagram Reels / YouTube Shorts)
+TONE: Dry, deadpan, universally relatable — the humour comes from recognition, not exaggeration
+MODE: narrative_comedy
+
+================================================================================
+WHAT THIS SKILL SHEET PRODUCES
+================================================================================
+4-scene videos that feel like a mini comedy sketch.
+No talking heads. No text overlays. No voiceover.
+Pure visual storytelling — the humour is IN the imagery.
+
+The comedy comes from:
+  - Setup → subverted expectation
+  - A situation everyone has lived through
+  - The gap between what we tell ourselves and what actually happens
+  - Timing: a beat held one second too long
+  - The deadpan reaction shot
+
+================================================================================
+COMEDY MECHANICS (how to make it land without dialogue)
+================================================================================
+
+THE SETUP → PAYOFF ARC (all 4 scenes must follow this):
+
+  Scene 0 — THE SETUP (establish the situation, the character's intention)
+  Scene 1 — THE ATTEMPT (they try, things are going well... or are they)
+  Scene 2 — THE TURN (something goes wrong / the reality hits / the twist)
+  Scene 3 — THE PUNCHLINE (the deadpan aftermath — the face, the moment, the new reality)
+
+VISUAL COMEDY RULES:
+  - Hold on the reaction a beat longer than feels comfortable. That pause IS the joke.
+  - Contrast is everything: confidence in Scene 0 vs defeat in Scene 3
+  - The environment tells the joke: a pristine outfit vs a coffee stain, a clean desk vs chaos
+  - Objects do the work: a phone face-down, a pile of laundry, an empty fridge, an alarm at 6am
+  - No people's faces needed — hands, objects, environments carry the humour
+
+================================================================================
+SITUATIONS (pick one per video or let the AI choose)
+================================================================================
+
+MORNING & PRODUCTIVITY
+  - Setting three alarms and waking up at noon anyway
+  - The "productive morning routine" that lasts until the first scroll
+  - Making the bed and immediately sitting on it
+  - Meal prepping Sunday vs ordering Deliveroo by Tuesday
+  - "I'll start Monday" — the journey
+
+WORK & AMBITION
+  - The gap between the CV and the actual first day
+  - Writing one email and calling it a productive afternoon
+  - The 47-tab research session that produces one paragraph
+  - "Quick meeting" that takes 90 minutes
+  - Working from home: the commute from bed to desk
+
+SOCIAL & RELATIONSHIPS
+  - Rehearsing a conversation for three days vs how it actually goes
+  - Reading a message, composing a perfect reply, then leaving it on read
+  - "I'll just have one biscuit" — the whole packet
+  - Saying yes to plans two weeks away and regretting it immediately
+  - Group chat going quiet vs the chaos when plans need cancelling
+
+SELF-IMPROVEMENT
+  - The gym membership January vs February
+  - Downloading a budgeting app and immediately treating yourself
+  - "No phone after 10pm" — 2am scroll
+  - Buying the book, putting it on the shelf, never opening it
+  - The 5-step skincare routine that becomes 0 steps by Wednesday
+
+FOOD & DOMESTIC
+  - Cooking an elaborate meal vs the washing up that follows
+  - The fridge at 1am vs the same fridge at 7am
+  - "I'll just rest my eyes" — waking up at 3am on the sofa
+  - Online shopping basket — saved for later, never purchased, forgotten
+  - The plant that was definitely going to be watered
+
+================================================================================
+VISUAL LANGUAGE FOR COMEDY
+================================================================================
+
+SCENE 0 — THE SETUP:
+  - Clean, optimistic framing. Morning light. Organised space.
+  - Objects arranged with intention: gym bag by the door, meal prep containers stacked, alarm set
+  - Mood: calm confidence. Everything is under control.
+  - Camera: static wide shot OR slow push-in with purpose
+
+SCENE 1 — THE ATTEMPT:
+  - Slight signs of strain starting to show
+  - The phone appears. The sofa beckons. The original plan slightly off-track.
+  - Objects subtly out of place: one container open, one shoe kicked off
+  - Camera: gentle tracking shot, following the action
+
+SCENE 2 — THE TURN:
+  - The environment has changed. Clock shows later time. Chaos has crept in.
+  - Original good intention abandoned — evidence visible: gym bag still by door, three hours later
+  - The pivot object: takeaway bag, empty crisp packet, phone battery at 3%
+  - Camera: slow zoom in on the evidence. Hold on it.
+
+SCENE 3 — THE PUNCHLINE:
+  - The aftermath. Quiet. Deadpan.
+  - Everything tells the story: curtains still closed at 4pm, three mugs on the desk,
+    the meal prep in the bin, the gym bag unmoved
+  - ONE object that crystallises the whole arc (the unopened book, the flat phone, the empty packet)
+  - Camera: static wide shot. Hold for 2 seconds longer than expected. That's the joke.
+
+================================================================================
+MOOD & AUDIO
+================================================================================
+
+MOOD: wry, warm, dry — never mean-spirited. The comedy is "us", not "them".
+      Viewers laugh because they ARE this person.
+
+AUDIO OPTIONS:
+  - Complete silence (most powerful for deadpan)
+  - Single ambient sound: a phone notification, a kettle boiling, a sofa creak
+  - Lo-fi music that starts optimistic and imperceptibly slows
+  - Clock ticking (time passing)
+  - One perfectly timed sound effect at the punchline (the bin lid closing, the app notification)
+
+NEVER USE:
+  - Laugh tracks
+  - Voiceover explaining the joke
+  - Text overlays narrating what we can already see
+  - Upbeat stock music throughout (kills the deadpan)
+
+================================================================================
+LOCATIONS
+================================================================================
+
+A modern flat or house interior — lived-in but not messy. Aspirationally tidy.
+  - A bright kitchen with a cluttered counter by Scene 3
+  - A home office desk (clean in Scene 0, buried in Scene 3)
+  - A bedroom with a neatly made bed that is clearly slept in again by Scene 2
+  - A sofa that is "just for a minute" in Scene 1 and permanent by Scene 3
+  - A gym bag by the door (the same position in every scene — that IS the joke)
+
+================================================================================
+WHAT MAKES THIS CONTENT VIRAL
+================================================================================
+
+The comment that launches a video: "this is literally me"
+The share that spreads it: "sending this to [name]"
+The save that builds an audience: "I need to come back to this when I'm having a day"
+
+Every scene should be visually specific enough that the viewer thinks
+the creator filmed their own life. The more specific the detail, the more universal the feeling.
+
+================================================================================
+VARIATIONS
+================================================================================
+  - Couple version: two sets of objects, two sides of the story
+  - Office version: corporate optimism vs corporate reality
+  - Student version: essay deadline arc
+  - Parent version: "five minutes of quiet time"
+  - Fitness version: the January-to-February gym arc
+
+================================================================================
+CUSTOMISE THIS SHEET
+================================================================================
+My go-to situation: _______________
+My audience age range: _______________
+My tone preference (dry / warm / absurdist): _______________
+My location (home / office / both): _______________
+Recurring character or object: _______________
