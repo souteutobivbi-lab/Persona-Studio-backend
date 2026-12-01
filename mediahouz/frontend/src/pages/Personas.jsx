@@ -250,7 +250,7 @@ export default function Personas() {
       case 4: return (
         <div className="wizard-step-body">
           <h2>Visual style</h2>
-          <div className="field-label">Style</div>
+          <div className="field-label">Pick the cinematic look for this persona's videos</div>
           <div className="style-grid">
             {VISUAL_STYLES.map(s => (
               <button key={s} type="button"
@@ -258,11 +258,15 @@ export default function Personas() {
                 onClick={() => set('lora_style', s)}>{s}</button>
             ))}
           </div>
-          <label className="field-label" style={{marginTop:'1.5rem'}}>LoRA weights (Replicate model ID)
-            <input className="field-input" placeholder="e.g. username/vivienne-lora"
-              value={form.lora_weights_url} onChange={e => set('lora_weights_url', e.target.value)} />
-            <span className="field-hint">Leave blank to use text-to-video without a fixed character.</span>
-          </label>
+          <div className="lora-note">
+            {form.ref_images.length > 0
+              ? <p>
+                  ✓ LoRA training will start automatically after creation using your {form.ref_images.length} reference image(s). This locks the persona's face and body across all generated content.{" "}
+                  <span className="lora-cost-badge" title="Powered by Replicate FLUX trainer. Runs in under 2 minutes on an H200 GPU — typically under $2 per persona.">ⓘ ~$2 · ~2 min</span>
+                </p>
+              : <p>No reference images uploaded — go back to Character to add some, or the persona will use text-to-video without a fixed face.</p>
+            }
+          </div>
         </div>
       )
       case 5: return (
