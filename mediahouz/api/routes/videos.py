@@ -1,62 +1,271 @@
 """
 api/routes/videos.py
-Video generation — starts pipeline in a background thread, streams status via polling.
+
+Full generation pipeline:
+  1. Resolve scenes from saved script or on-the-fly skill-sheet generation
+  2. Per scene:
+       a. If persona has reference images → fal-ai/consistent-character → scene image
+       b. Else                            → prompt-only (text-to-video)
+       c. fal-ai/kling-video I2V (or T2V) → raw video clip
+       d. ElevenLabs TTS on voiceover_text → audio clip
+       e. FFmpeg: merge video + audio → scene.mp4
+  3. FFmpeg: concatenate all scene.mp4 → final.mp4
+  4. Upload final.mp4 to Cloudflare R2
 """
 from __future__ import annotations
 import json
 import os
 import sys
 import threading
+import tempfile
+import httpx
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import boto3
+from botocore.client import Config
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from ..db import Video, Script, get_session
+from ..db import Video, Script, Persona, get_session
 from ..auth import User, get_current_user
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
-# Root of the persona-studio-backend project
-PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[3]))
-OUTPUT_DIR    = Path(os.getenv("OUTPUT_DIR", PIPELINE_ROOT / "outputs"))
-SKILL_DIR     = Path(os.getenv("SKILL_DIR",  PIPELINE_ROOT))
+OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/tmp/mediahouz_outputs"))
+
+# ── Cloudflare R2 ────────────────────────────────────────────────────────────
+R2_ACCOUNT_ID        = os.getenv("R2_ACCOUNT_ID", "")
+R2_ACCESS_KEY_ID     = os.getenv("R2_ACCESS_KEY_ID", "")
+R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "")
+R2_BUCKET_NAME       = os.getenv("R2_BUCKET_NAME", "mediahouz-videos")
+R2_PUBLIC_URL        = os.getenv("R2_PUBLIC_URL", "")
 
 
-# ── HELPERS ─────────────────────────────────────────────────────────────────
+def _r2_client():
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        aws_access_key_id=R2_ACCESS_KEY_ID,
+        aws_secret_access_key=R2_SECRET_ACCESS_KEY,
+        config=Config(signature_version="s3v4"),
+        region_name="auto",
+    )
 
-def _get_pipeline():
-    """Import the pipeline from the backend project."""
-    if str(PIPELINE_ROOT) not in sys.path:
-        sys.path.insert(0, str(PIPELINE_ROOT))
-        sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
-    from clip_generator import generate_all_clips
-    return generate_all_clips
+
+def _upload_to_r2(local_path: Path, key: str) -> str:
+    if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+        return str(local_path)
+    client = _r2_client()
+    client.upload_file(str(local_path), R2_BUCKET_NAME, key,
+                       ExtraArgs={"ContentType": "video/mp4"})
+    if R2_PUBLIC_URL:
+        return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+    return f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/{key}"
 
 
+# ── LoRA style → prompt suffix ────────────────────────────────────────────────
+LORA_PROMPTS = {
+    "Cinematic Gold":    "cinematic, golden hour lighting, luxury aesthetic, 35mm film, rich warm tones",
+    "Blue Hour":         "blue hour twilight, cool indigo tones, moody atmospheric, editorial",
+    "Warm Terracotta":   "warm terracotta tones, sun-baked, lifestyle, golden natural light",
+    "Midnight Luxury":   "midnight luxury, deep blacks, neon accents, high fashion editorial",
+    "Editorial White":   "editorial white minimalist, clean high-key lighting, fashion magazine",
+    "Violet Dusk":       "violet dusk, purple-pink gradient sky, dreamy soft focus, cinematic",
+}
+
+def _style_suffix(lora_style: str) -> str:
+    return LORA_PROMPTS.get(lora_style, "cinematic, high quality")
+
+
+# ── fal.ai helpers ────────────────────────────────────────────────────────────
+FAL_KEY = os.getenv("FAL_KEY", "")
+
+# ── Replicate helpers ─────────────────────────────────────────────────────────
+REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
+
+FLUX_LORA_BASE = "black-forest-labs/flux-dev-lora"
+
+
+def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio: str) -> str:
+    """
+    Generate a scene image using Replicate Flux Dev LoRA.
+    The LoRA weights lock the character's face+body permanently — trained once
+    at persona creation, used every scene of every video.
+
+    Returns a URL to the generated image.
+    """
+    import replicate, time
+
+    prediction = replicate.predictions.create(
+        model=FLUX_LORA_BASE,
+        input={
+            "prompt": prompt,
+            "lora_weights": lora_weights_url,
+            "lora_scale": 0.8,
+            "aspect_ratio": aspect_ratio,
+            "num_outputs": 1,
+            "num_inference_steps": 28,
+            "guidance_scale": 3.5,
+            "output_format": "webp",
+            "output_quality": 90,
+            "go_fast": True,
+        },
+    )
+
+    # Poll until done
+    while prediction.status not in ("succeeded", "failed", "canceled"):
+        time.sleep(8)
+        prediction.reload()
+
+    if prediction.status != "succeeded":
+        raise RuntimeError(f"Replicate Flux LoRA failed: {prediction.status} — {prediction.error}")
+
+    output = prediction.output
+    url = str(output[0]) if isinstance(output, list) else str(output)
+    return url
+
+
+def _fal_post(endpoint: str, payload: dict, timeout: int = 300) -> dict:
+    """Call a fal.ai endpoint synchronously (queue → poll → result)."""
+    import fal_client
+    result = fal_client.subscribe(endpoint, input=payload, timeout=timeout)
+    return result
+
+
+def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
+    """Image-to-video: animate a scene image into a clip. Returns video URL."""
+    # Map model slug to fal endpoint
+    model_map = {
+        "kling-v3":          "fal-ai/kling-video/v2.0/master/image-to-video",
+        "kling-v2":          "fal-ai/kling-video/v1.6/pro/image-to-video",
+        "minimax-h3":        "minimax/h3-max/image-to-video",
+        "minimax-turbo":     "minimax/h3-max-turbo/image-to-video",
+        "minimax-h3-lite":   "minimax/h3/image-to-video",
+        "luma-ray3":         "fal-ai/luma-dream-machine/image-to-video",
+    }
+    endpoint = model_map.get(model, "fal-ai/kling-video/v2.0/master/image-to-video")
+
+    result = _fal_post(endpoint, {
+        "image_url": image_url,
+        "prompt": prompt,
+        "duration": str(duration),
+        "aspect_ratio": aspect_ratio,
+    }, timeout=360)
+
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else video
+    if url:
+        return url
+    raise RuntimeError(f"I2V returned no video URL. Result: {result}")
+
+
+def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
+    """Text-to-video fallback when no reference image is available."""
+    model_map = {
+        "kling-v3":          "fal-ai/kling-video/v2.0/master/text-to-video",
+        "kling-v2":          "fal-ai/kling-video/v1.6/pro/text-to-video",
+        "minimax-h3":        "minimax/h3-max/text-to-video",
+        "minimax-turbo":     "minimax/h3-max-turbo/text-to-video",
+        "minimax-h3-lite":   "minimax/h3/text-to-video",
+        "luma-ray3":         "fal-ai/luma-dream-machine",
+        "seedance":          "fal-ai/seedance-1-lite",
+        "veo-3.1-lite":      "fal-ai/veo2",
+    }
+    endpoint = model_map.get(model, "fal-ai/kling-video/v2.0/master/text-to-video")
+
+    result = _fal_post(endpoint, {
+        "prompt": prompt,
+        "duration": str(duration),
+        "aspect_ratio": aspect_ratio,
+    }, timeout=360)
+
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else video
+    if url:
+        return url
+    raise RuntimeError(f"T2V returned no video URL. Result: {result}")
+
+
+def _download_url(url: str, dest: Path):
+    """Download a remote URL to a local file."""
+    with httpx.stream("GET", url, follow_redirects=True, timeout=120) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as f:
+            for chunk in r.iter_bytes(65536):
+                f.write(chunk)
+
+
+# ── ElevenLabs voiceover ──────────────────────────────────────────────────────
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+DEFAULT_VOICE_ID   = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")  # Rachel
+
+
+def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
+    """Generate TTS audio for a scene. Returns True if successful."""
+    if not text or not ELEVENLABS_API_KEY:
+        return False
+    try:
+        resp = httpx.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+            headers={
+                "xi-api-key": ELEVENLABS_API_KEY,
+                "Content-Type": "application/json",
+            },
+            json={
+                "text": text,
+                "model_id": "eleven_multilingual_v2",
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+            },
+            timeout=60,
+        )
+        if resp.status_code == 200:
+            dest.write_bytes(resp.content)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _merge_av(video_path: Path, audio_path: Path, out_path: Path):
+    """Merge video + audio into one file using ffmpeg."""
+    os.system(
+        f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
+        f'-c:v copy -c:a aac -shortest "{out_path}" -loglevel error'
+    )
+
+
+# ── Credit pricing ────────────────────────────────────────────────────────────
 def _credit_cost(model: str, num_scenes: int, seconds_per_scene: int = 5) -> int:
-    """1 credit ≈ $0.01. Rough conversion from price_per_sec."""
     price_map = {
-        "minimax-turbo": 0.03, "minimax-h3": 0.04, "seedance": 0.05,
-        "kling-v3": 0.08, "veo-3.1": 0.40, "veo-3.1-lite": 0.05,
-        "wan-3.0": 0.20, "runway-gen4": 0.07, "luma-ray3": 0.08,
+        "minimax-h3-lite": 0.025, "minimax-turbo": 0.04, "minimax-h3": 0.08, "seedance": 0.05,
+        "kling-v3": 0.08, "kling-v2": 0.06, "veo-3.1": 0.40,
+        "veo-3.1-lite": 0.05, "wan-3.0": 0.20, "luma-ray3": 0.08,
     }
     pps = price_map.get(model, 0.08)
     return max(1, round(pps * seconds_per_scene * num_scenes / 0.01))
 
 
-# ── BACKGROUND JOB ──────────────────────────────────────────────────────────
+# ── Background generation job ─────────────────────────────────────────────────
 
-def _run_generation(video_id: int, scenes: list, model: str, aspect_ratio: str):
-    """Run in a thread — updates video status in DB as it progresses."""
+def _run_generation(
+    video_id: int,
+    scenes: list,
+    model: str,
+    aspect_ratio: str,
+    lora_style: str,
+    lora_weights_url: str,        # Replicate LoRA model ID, e.g. "user/model-name" (trained once per persona)
+    voice_id: str,                # ElevenLabs voice id
+    character_description: str,   # trigger token + physical description for prompt prefix
+):
     from sqlmodel import Session as _Sess
     from ..db import engine
 
     out_dir = OUTPUT_DIR / f"video_{video_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
+    style_sfx = _style_suffix(lora_style)
 
     def _update(**kwargs):
         with _Sess(engine) as s:
@@ -68,53 +277,103 @@ def _run_generation(video_id: int, scenes: list, model: str, aspect_ratio: str):
 
     _update(status="generating", progress=5)
 
+    scene_videos = []
+
     try:
-        generate_all_clips = _get_pipeline()
-        clip_paths = []
-
         for i, scene in enumerate(scenes):
-            _update(current_scene=i, progress=10 + int(80 * i / len(scenes)))
-            clip = generate_all_clips(
-                scenes=[scene],
-                output_dir=out_dir,
-                model=model,
-                aspect_ratio=aspect_ratio,
-            )
-            clip_paths.extend(clip)
+            progress = 10 + int(75 * i / len(scenes))
+            _update(current_scene=i, progress=progress)
 
-        # Assemble with ffmpeg
+            duration    = int(scene.get("duration", 5))
+            visual_desc = scene.get("visual_description") or scene.get("prompt") or ""
+            voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
+            wardrobe    = scene.get("wardrobe", "")
+
+            # Build the full visual prompt for this scene
+            char_prefix = f"{character_description}, " if character_description else ""
+            outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
+            full_prompt = f"{char_prefix}{outfit_note}{visual_desc}, {style_sfx}"
+
+            # ── Step A: Generate scene image via Replicate Flux LoRA ─────
+            # LoRA weights are trained once at persona creation — face+body
+            # stays identical across every scene of every video.
+            if lora_weights_url:
+                try:
+                    scene_img_url = _generate_scene_image_lora(
+                        lora_weights_url, full_prompt, aspect_ratio
+                    )
+                except Exception as e:
+                    # Fallback to T2V if LoRA generation fails
+                    scene_img_url = None
+            else:
+                scene_img_url = None
+
+            # ── Step B: Generate video clip ───────────────────────────────
+            raw_video = out_dir / f"scene_{i}_raw.mp4"
+            if scene_img_url:
+                clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
+            else:
+                clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
+
+            _download_url(clip_url, raw_video)
+
+            # ── Step C: Voiceover ─────────────────────────────────────────
+            audio_path  = out_dir / f"scene_{i}_audio.mp3"
+            scene_final = out_dir / f"scene_{i}.mp4"
+            has_audio   = voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
+
+            if has_audio:
+                _merge_av(raw_video, audio_path, scene_final)
+            else:
+                scene_final = raw_video   # no audio — use raw clip as-is
+
+            scene_videos.append(str(scene_final))
+
+        # ── Step D: Stitch all scenes ─────────────────────────────────────
+        _update(progress=90)
         concat_file = out_dir / "concat.txt"
-        concat_file.write_text("\n".join(f"file '{p}'" for p in clip_paths))
+        concat_file.write_text("\n".join(f"file '{p}'" for p in scene_videos))
         final = out_dir / "final.mp4"
-        os.system(f'ffmpeg -y -f concat -safe 0 -i "{concat_file}" -c copy "{final}" -loglevel error')
+        os.system(
+            f'ffmpeg -y -f concat -safe 0 -i "{concat_file}" -c copy "{final}" -loglevel error'
+        )
 
         total_secs = sum(int(s.get("duration", 5)) for s in scenes)
+
+        # ── Step E: Upload to R2 ──────────────────────────────────────────
+        r2_key = f"videos/video_{video_id}/final.mp4"
+        try:
+            public_url = _upload_to_r2(final, r2_key)
+        except Exception:
+            public_url = str(final)
+
         _update(
             status="done", progress=100,
-            output_path=str(final),
+            output_path=public_url,
             duration_sec=total_secs,
             finished_at=datetime.utcnow(),
             credits_used=_credit_cost(model, len(scenes)),
         )
 
     except Exception as exc:
-        _update(status="failed", error=str(exc), finished_at=datetime.utcnow())
+        _update(status="error", error=str(exc), finished_at=datetime.utcnow())
 
 
-# ── ROUTES ───────────────────────────────────────────────────────────────────
+# ── Routes ────────────────────────────────────────────────────────────────────
 
 class GenerateRequest(BaseModel):
-    title:        str
-    niche:        str
-    model:        str           = "kling-v3"
-    visual_style: str           = "Cinematic Gold"
-    aspect_ratio: str           = "9:16"
-    script_id:    Optional[int] = None
-    persona_id:   Optional[int] = None
-    # If no saved script — generate on the fly:
-    skill_sheet:  Optional[str] = None
-    location:     Optional[str] = None
-    situation:    Optional[str] = None
+    title:                str
+    niche:                str
+    model:                str           = "kling-v3"
+    visual_style:         str           = "Cinematic Gold"
+    aspect_ratio:         str           = "9:16"
+    script_id:            Optional[int] = None
+    persona_id:           Optional[int] = None
+    skill_sheet:          Optional[str] = None
+    character_description: Optional[str] = None  # from selected skill sheet character_line
+    location:             Optional[str] = None
+    situation:            Optional[str] = None
+    scenes:               Optional[list] = None   # pre-generated scenes from frontend
 
 
 @router.post("")
@@ -124,24 +383,28 @@ def start_generation(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    # Resolve scenes
+    # ── Resolve scenes ────────────────────────────────────────────────────────
     scenes = []
 
-    if body.script_id:
+    if body.scenes:
+        # Scenes already generated by the frontend script step
+        scenes = body.scenes
+
+    elif body.script_id:
         script = session.get(Script, body.script_id)
         if not script or script.user_id != user.id:
             raise HTTPException(404, "Script not found")
         scenes = json.loads(script.scenes_json)
 
     elif body.skill_sheet:
-        # Generate script on the fly
-        sheet_path = SKILL_DIR / body.skill_sheet
+        PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[3]))
+        SKILL_DIR     = Path(os.getenv("SKILL_DIR", PIPELINE_ROOT))
+        sheet_path    = SKILL_DIR / body.skill_sheet
         if not sheet_path.exists():
             raise HTTPException(400, f"Skill sheet not found: {body.skill_sheet}")
         if str(PIPELINE_ROOT) not in sys.path:
             sys.path.insert(0, str(PIPELINE_ROOT))
             sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
-
         mode = "comedy" if "comedy" in body.skill_sheet else "cinematic"
         if mode == "comedy":
             from comedy_script_writer import write_comedy_script
@@ -150,16 +413,38 @@ def start_generation(
             from skill_script_writer import write_skill_script
             scenes = write_skill_script(sheet_path, location=body.location or "")
     else:
-        raise HTTPException(400, "Provide either script_id or skill_sheet")
+        raise HTTPException(400, "Provide script_id, skill_sheet, or scenes")
 
-    # Deduct credits
+    # ── Resolve persona → lora_style, lora_weights_url, voice, character desc ──
+    lora_style            = body.visual_style or "Cinematic Gold"
+    lora_weights_url      = ""
+    voice_id              = DEFAULT_VOICE_ID
+    character_description = ""
+
+    if body.persona_id:
+        persona = session.get(Persona, body.persona_id)
+        if persona and persona.user_id == user.id:
+            lora_style = persona.lora_style or lora_style
+            if getattr(persona, "lora_weights_url", None):
+                lora_weights_url = persona.lora_weights_url
+            if getattr(persona, "character_description", None):
+                character_description = persona.character_description
+            if getattr(persona, "elevenlabs_voice_id", None):
+                voice_id = persona.elevenlabs_voice_id
+
+    # Skill-sheet character_line overrides the persona's generic character_description
+    # when the user explicitly picked a sheet in the Create flow.
+    if body.character_description:
+        character_description = body.character_description
+
+    # ── Credit check ──────────────────────────────────────────────────────────
     cost = _credit_cost(body.model, len(scenes))
     if user.credits < cost:
         raise HTTPException(402, f"Not enough credits. Need {cost}, have {user.credits}.")
     user.credits -= cost
     session.add(user); session.commit()
 
-    # Create video record
+    # ── Create video record ───────────────────────────────────────────────────
     video = Video(
         user_id=user.id,
         script_id=body.script_id,
@@ -167,17 +452,20 @@ def start_generation(
         title=body.title,
         niche=body.niche,
         model=body.model,
-        visual_style=body.visual_style,
+        visual_style=lora_style,
         aspect_ratio=body.aspect_ratio,
         total_scenes=len(scenes),
         credits_used=cost,
     )
     session.add(video); session.commit(); session.refresh(video)
 
-    # Fire background generation
+    # ── Fire background thread ────────────────────────────────────────────────
     thread = threading.Thread(
         target=_run_generation,
-        args=(video.id, scenes, body.model, body.aspect_ratio),
+        args=(
+            video.id, scenes, body.model, body.aspect_ratio,
+            lora_style, lora_weights_url, voice_id, character_description,
+        ),
         daemon=True,
     )
     thread.start()
@@ -191,22 +479,24 @@ def video_status(video_id: int, user: User = Depends(get_current_user), session:
     if not video or video.user_id != user.id:
         raise HTTPException(404, "Video not found")
     return {
-        "video_id":     video.id,
-        "status":       video.status,
-        "progress":     video.progress,
+        "video_id":      video.id,
+        "status":        video.status,
+        "progress":      video.progress,
         "current_scene": video.current_scene,
-        "total_scenes": video.total_scenes,
-        "output_path":  video.output_path,
-        "duration_sec": video.duration_sec,
-        "error":        video.error,
-        "created_at":   video.created_at,
-        "finished_at":  video.finished_at,
+        "total_scenes":  video.total_scenes,
+        "output_path":   video.output_path,
+        "duration_sec":  video.duration_sec,
+        "error":         video.error,
+        "created_at":    video.created_at,
+        "finished_at":   video.finished_at,
     }
 
 
 @router.get("")
 def list_videos(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
-    videos = session.exec(select(Video).where(Video.user_id == user.id).order_by(Video.created_at.desc())).all()
+    videos = session.exec(
+        select(Video).where(Video.user_id == user.id).order_by(Video.created_at.desc())
+    ).all()
     return [
         {
             "video_id":    v.id,
@@ -216,8 +506,10 @@ def list_videos(user: User = Depends(get_current_user), session: Session = Depen
             "visual_style": v.visual_style,
             "status":      v.status,
             "progress":    v.progress,
+            "persona_id":  v.persona_id,
             "duration_sec": v.duration_sec,
             "credits_used": v.credits_used,
+            "output_path": v.output_path,
             "created_at":  v.created_at,
         }
         for v in videos
@@ -229,7 +521,5 @@ def delete_video(video_id: int, user: User = Depends(get_current_user), session:
     video = session.get(Video, video_id)
     if not video or video.user_id != user.id:
         raise HTTPException(404, "Video not found")
-    if video.output_path and Path(video.output_path).exists():
-        Path(video.output_path).unlink(missing_ok=True)
     session.delete(video); session.commit()
     return {"deleted": video_id}

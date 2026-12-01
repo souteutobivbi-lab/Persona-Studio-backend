@@ -148,6 +148,62 @@ export async function deletePersona(id) {
   return del(`/api/personas/${id}`)
 }
 
+export async function uploadCharacterImages(personaId, files) {
+  const token = getToken()
+  const formData = new FormData()
+  for (const f of files) formData.append('files', f)
+  const res = await fetch(`${BASE}/api/personas/${personaId}/character-images`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`)
+  return data
+}
+
+export async function getCharacterSheetStatus(personaId) {
+  return get(`/api/personas/${personaId}/character-sheet-status`)
+}
+
+export async function listVoices() {
+  return get('/api/personas/voices')
+}
+
+export async function startLoraTraining(personaId) {
+  return post(`/api/personas/${personaId}/train-lora`, {})
+}
+
+export async function getLoraTrainingStatus(personaId) {
+  return get(`/api/personas/${personaId}/train-lora/status`)
+}
+
+// ── Skill sheets ─────────────────────────────────────────────────────────────
+
+export async function listSkillSheets() {
+  return get('/api/skill-sheets')
+}
+
+export async function getSkillSheet(id) {
+  return get(`/api/skill-sheets/${id}`)
+}
+
+export async function createSkillSheet(payload) {
+  return post('/api/skill-sheets', payload)
+}
+
+export async function cloneSkillSheet(id) {
+  return post(`/api/skill-sheets/${id}/clone`, {})
+}
+
+export async function updateSkillSheet(id, payload) {
+  return patch(`/api/skill-sheets/${id}`, payload)
+}
+
+export async function deleteSkillSheet(id) {
+  return del(`/api/skill-sheets/${id}`)
+}
+
 // ── Misc ─────────────────────────────────────────────────────────────────────
 
 export async function listTemplates() {

@@ -1,12 +1,22 @@
 """
 api/routes/personas.py
 Create, list, update, delete personas.
+Supports uploading character reference images stored in R2 alongside the persona's
+Replicate LoRA weights URL — trained once, used every scene of every video.
 """
 from __future__ import annotations
 import json
+import os
+import re
+import threading
+import uuid
+from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+import boto3
+import httpx
+from botocore.config import Config
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -15,27 +25,95 @@ from ..auth import User, get_current_user
 
 router = APIRouter(prefix="/api/personas", tags=["personas"])
 
+# ── ElevenLabs voices ─────────────────────────────────────────────────────────
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+
+CURATED_VOICES = [
+    {"voice_id": "EXAVITQu4vr4xnSDxMaL", "name": "Sarah",    "accent": "American",      "gender": "Female", "description": "Calm, warm narration"},
+    {"voice_id": "21m00Tcm4TlvDq8ikWAM", "name": "Rachel",   "accent": "American",      "gender": "Female", "description": "Clear, professional"},
+    {"voice_id": "AZnzlk1XvdvUeBnXmlld", "name": "Domi",     "accent": "American",      "gender": "Female", "description": "Strong, confident"},
+    {"voice_id": "cgSgspJ2msm6clMCkdW9", "name": "Jessica",  "accent": "American",      "gender": "Female", "description": "Expressive, forward"},
+    {"voice_id": "XB0fDUnXU5powFXDhCwa", "name": "Charlotte","accent": "British",       "gender": "Female", "description": "Warm, seductive"},
+    {"voice_id": "MF3mGyEYCl7XYWbV9V6O", "name": "Elli",     "accent": "American",      "gender": "Female", "description": "Emotional, youthful"},
+    {"voice_id": "TxGEqnHWrfWFTfGW9XjX", "name": "Josh",     "accent": "American",      "gender": "Male",   "description": "Deep, powerful"},
+    {"voice_id": "VR6AewLTigWG4xSOukaG", "name": "Arnold",   "accent": "American",      "gender": "Male",   "description": "Authoritative, crisp"},
+    {"voice_id": "pNInz6obpgDQGcFmaJgB", "name": "Adam",     "accent": "American",      "gender": "Male",   "description": "Narrative, serious"},
+    {"voice_id": "onwK4e9ZLuTAKqWW03F9", "name": "Daniel",   "accent": "British",       "gender": "Male",   "description": "Authoritative, news"},
+    {"voice_id": "N2lVS1w4EtoT3dr4eOWO", "name": "Callum",  "accent": "Transatlantic", "gender": "Male",   "description": "Grounded, intense"},
+    {"voice_id": "iP95p4xoKVk53GoZ742B", "name": "Chris",    "accent": "American",      "gender": "Male",   "description": "Casual, friendly"},
+    {"voice_id": "nPczCjzI2devNBz1zQrb", "name": "Brian",    "accent": "American",      "gender": "Male",   "description": "Deep, natural"},
+]
+
+# ── Replicate LoRA training ───────────────────────────────────────────────────
+REPLICATE_API_TOKEN  = os.getenv("REPLICATE_API_TOKEN", "")
+REPLICATE_OWNER      = os.getenv("REPLICATE_OWNER", "")  # your Replicate username/org
+FLUX_TRAINER_VERSION = "ostris/flux-dev-lora-trainer:b6af14222e6bd9be257cbc1ea4afda3cd0503e1133083f7abb5d4651d4613825"
+
+# ── R2 helpers (reuse same config as videos.py) ──────────────────────────────
+R2_ACCOUNT_ID        = os.getenv("R2_ACCOUNT_ID", "")
+R2_ACCESS_KEY_ID     = os.getenv("R2_ACCESS_KEY_ID", "")
+R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "")
+R2_BUCKET_NAME       = os.getenv("R2_BUCKET_NAME", "mediahouz-videos")
+R2_PUBLIC_URL        = os.getenv("R2_PUBLIC_URL", "")
+
+
+def _r2_client():
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        aws_access_key_id=R2_ACCESS_KEY_ID,
+        aws_secret_access_key=R2_SECRET_ACCESS_KEY,
+        config=Config(signature_version="s3v4"),
+        region_name="auto",
+    )
+
+
+def _upload_image_to_r2(data: bytes, filename: str, persona_id: int) -> str:
+    """Upload a reference image to R2 and return its public URL."""
+    if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+        return ""
+    ext = Path(filename).suffix or ".jpg"
+    key = f"personas/{persona_id}/refs/{uuid.uuid4().hex}{ext}"
+    client = _r2_client()
+    client.put_object(
+        Bucket=R2_BUCKET_NAME,
+        Key=key,
+        Body=data,
+        ContentType="image/jpeg",
+    )
+    if R2_PUBLIC_URL:
+        return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+    return f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/{key}"
+
+
+# ── Schemas ───────────────────────────────────────────────────────────────────
 
 class PersonaCreate(BaseModel):
-    name:          str
-    niche:         str
-    audience:      str
-    voice_tone:    str
-    lora_style:    str = "Cinematic Gold"
+    name:               str
+    niche:              str
+    audience:           str
+    voice_tone:         str
+    lora_style:         str = "Cinematic Gold"
+    lora_weights_url:   str = ""
+    elevenlabs_voice_id: str = ""
     signature_situations: list[str] = []
-    recurring_prop: str = ""
-    avatar_color:  str = "linear-gradient(135deg,#9b59b6,#6c3483)"
+    recurring_prop:     str = ""
+    avatar_color:       str = "linear-gradient(135deg,#9b59b6,#6c3483)"
 
 
 class PersonaUpdate(BaseModel):
-    name:          Optional[str] = None
-    niche:         Optional[str] = None
-    audience:      Optional[str] = None
-    voice_tone:    Optional[str] = None
-    lora_style:    Optional[str] = None
+    name:               Optional[str] = None
+    niche:              Optional[str] = None
+    audience:           Optional[str] = None
+    voice_tone:         Optional[str] = None
+    lora_style:         Optional[str] = None
+    lora_weights_url:   Optional[str] = None
+    elevenlabs_voice_id: Optional[str] = None
     signature_situations: Optional[list[str]] = None
-    recurring_prop: Optional[str] = None
+    recurring_prop:     Optional[str] = None
 
+
+# ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.post("")
 def create_persona(body: PersonaCreate, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
@@ -46,12 +124,63 @@ def create_persona(body: PersonaCreate, user: User = Depends(get_current_user), 
         audience=body.audience,
         voice_tone=body.voice_tone,
         lora_style=body.lora_style,
+        lora_weights_url=body.lora_weights_url,
+        elevenlabs_voice_id=body.elevenlabs_voice_id,
         signature_situations=json.dumps(body.signature_situations),
         recurring_prop=body.recurring_prop,
         avatar_color=body.avatar_color,
     )
     session.add(p); session.commit(); session.refresh(p)
     return _fmt(p)
+
+
+@router.post("/{pid}/character-images")
+async def upload_character_images(
+    pid: int,
+    files: list[UploadFile] = File(...),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """Upload 2–5 reference images for a persona's AI Influencer character sheet."""
+    p = session.get(Persona, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Persona not found")
+    if len(files) < 2 or len(files) > 5:
+        raise HTTPException(400, "Upload 2 to 5 reference images")
+
+    urls = []
+    for f in files:
+        data = await f.read()
+        url = _upload_image_to_r2(data, f.filename or "ref.jpg", pid)
+        if url:
+            urls.append(url)
+
+    if not urls:
+        raise HTTPException(500, "Image upload failed — R2 not configured")
+
+    # Store reference image URLs — used alongside the persona's LoRA weights
+    # for consistent face+body generation via Replicate Flux Dev LoRA.
+    p.ref_image_urls = json.dumps(urls)
+    p.character_sheet_status = "ready"
+    session.add(p); session.commit()
+
+    return {
+        "uploaded": len(urls),
+        "urls": urls,
+        "character_sheet_status": p.character_sheet_status,
+    }
+
+
+@router.get("/{pid}/character-sheet-status")
+def character_sheet_status(pid: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    p = session.get(Persona, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Persona not found")
+    return {
+        "character_sheet_job_id": p.character_sheet_job_id,
+        "character_sheet_status": p.character_sheet_status,
+        "ref_image_urls": json.loads(p.ref_image_urls or "[]"),
+    }
 
 
 @router.get("")
@@ -93,14 +222,184 @@ def delete_persona(pid: int, user: User = Depends(get_current_user), session: Se
 
 def _fmt(p: Persona) -> dict:
     return {
-        "persona_id":   p.id,
-        "name":         p.name,
-        "niche":        p.niche,
-        "audience":     p.audience,
-        "voice_tone":   p.voice_tone,
-        "lora_style":   p.lora_style,
+        "persona_id":          p.id,
+        "name":                p.name,
+        "niche":               p.niche,
+        "audience":            p.audience,
+        "voice_tone":          p.voice_tone,
+        "lora_style":          p.lora_style,
+        "lora_weights_url":    getattr(p, "lora_weights_url", ""),
+        "elevenlabs_voice_id": getattr(p, "elevenlabs_voice_id", ""),
+        "lora_training_status": getattr(p, "lora_training_status", "none"),
+        "lora_training_id":    getattr(p, "lora_training_id", ""),
         "signature_situations": json.loads(p.signature_situations or "[]"),
-        "recurring_prop": p.recurring_prop,
-        "avatar_color": p.avatar_color,
-        "created_at":   p.created_at,
+        "recurring_prop":      p.recurring_prop,
+        "avatar_color":        p.avatar_color,
+        "ref_image_urls":      json.loads(p.ref_image_urls or "[]"),
+        "character_sheet_job_id": p.character_sheet_job_id,
+        "character_sheet_status": p.character_sheet_status,
+        "created_at":          p.created_at,
+    }
+
+
+# ── Voices ────────────────────────────────────────────────────────────────────
+
+@router.get("/voices")
+def list_voices():
+    """Return available ElevenLabs voices. Live fetch if API key is set, else curated fallback."""
+    if ELEVENLABS_API_KEY:
+        try:
+            resp = httpx.get(
+                "https://api.elevenlabs.io/v1/voices",
+                headers={"xi-api-key": ELEVENLABS_API_KEY},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                voices = resp.json().get("voices", [])
+                return [
+                    {
+                        "voice_id":    v["voice_id"],
+                        "name":        v["name"],
+                        "accent":      v.get("labels", {}).get("accent", ""),
+                        "gender":      v.get("labels", {}).get("gender", "").capitalize(),
+                        "description": v.get("labels", {}).get("description", ""),
+                        "preview_url": v.get("preview_url", ""),
+                    }
+                    for v in voices
+                ]
+        except Exception:
+            pass
+    return CURATED_VOICES
+
+
+# ── LoRA training ─────────────────────────────────────────────────────────────
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9-]", "-", text.lower()).strip("-")
+
+
+def _run_lora_training(persona_id: int, ref_urls: list, destination: str, trigger_word: str):
+    """Background: zip ref images → upload to R2 → start Replicate training → poll → update persona."""
+    import io, zipfile, time
+    import replicate as _rep
+    from sqlmodel import Session as _Sess
+    from ..db import engine
+
+    def _update(**kwargs):
+        with _Sess(engine) as s:
+            p = s.get(Persona, persona_id)
+            if p:
+                for k, v in kwargs.items():
+                    setattr(p, k, v)
+                s.add(p); s.commit()
+
+    try:
+        # 1. Download and zip reference images
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for i, url in enumerate(ref_urls):
+                try:
+                    r = httpx.get(url, timeout=30, follow_redirects=True)
+                    r.raise_for_status()
+                    ext = url.rsplit(".", 1)[-1].split("?")[0][:4] or "jpg"
+                    zf.writestr(f"image_{i:02d}.{ext}", r.content)
+                except Exception:
+                    pass
+        buf.seek(0)
+
+        # 2. Upload zip to R2
+        zip_key = f"personas/{persona_id}/training.zip"
+        client = _r2_client()
+        client.put_object(
+            Bucket=R2_BUCKET_NAME, Key=zip_key,
+            Body=buf.getvalue(), ContentType="application/zip",
+        )
+        zip_url = (
+            f"{R2_PUBLIC_URL.rstrip('/')}/{zip_key}"
+            if R2_PUBLIC_URL
+            else f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/{zip_key}"
+        )
+
+        # 3. Start Replicate training
+        os.environ.setdefault("REPLICATE_API_TOKEN", REPLICATE_API_TOKEN)
+        training = _rep.trainings.create(
+            version=FLUX_TRAINER_VERSION,
+            input={"input_images": zip_url, "steps": 1000, "trigger_word": trigger_word},
+            destination=destination,
+        )
+        _update(lora_training_id=training.id, lora_training_status="training")
+
+        # 4. Poll — max 45 min
+        for _ in range(90):
+            time.sleep(30)
+            training.reload()
+            if training.status in ("succeeded", "failed", "canceled"):
+                break
+
+        if training.status == "succeeded":
+            out = training.output or {}
+            version = out.get("version", "") if isinstance(out, dict) else ""
+            weights = f"{destination}:{version}" if version else destination
+            _update(lora_weights_url=weights, lora_training_status="ready")
+        else:
+            _update(lora_training_status="failed")
+
+    except Exception:
+        _update(lora_training_status="failed")
+
+
+@router.post("/{pid}/train-lora")
+def start_lora_training(
+    pid: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """Kick off a Replicate Flux Dev LoRA training job from this persona's reference images."""
+    p = session.get(Persona, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Persona not found")
+
+    ref_urls = json.loads(p.ref_image_urls or "[]")
+    if len(ref_urls) < 2:
+        raise HTTPException(400, "Upload at least 2 reference images before training")
+    if not REPLICATE_API_TOKEN:
+        raise HTTPException(503, "REPLICATE_API_TOKEN not configured")
+    if not REPLICATE_OWNER:
+        raise HTTPException(503, "REPLICATE_OWNER not set — add it to Railway env vars")
+
+    slug = _slugify(p.name)
+    destination  = f"{REPLICATE_OWNER}/{slug}-lora"
+    trigger_word = slug.replace("-", "_")
+
+    p.lora_training_status = "training"
+    p.lora_weights_url     = ""
+    session.add(p); session.commit()
+
+    threading.Thread(
+        target=_run_lora_training,
+        args=(pid, ref_urls, destination, trigger_word),
+        daemon=True,
+    ).start()
+
+    return {
+        "status":       "training",
+        "destination":  destination,
+        "trigger_word": trigger_word,
+        "message":      "Training started — takes ~15–30 min. Poll /train-lora/status every 60s.",
+    }
+
+
+@router.get("/{pid}/train-lora/status")
+def lora_training_status(
+    pid: int,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    p = session.get(Persona, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Persona not found")
+    return {
+        "lora_training_status": getattr(p, "lora_training_status", "none"),
+        "lora_training_id":     getattr(p, "lora_training_id", ""),
+        "lora_weights_url":     getattr(p, "lora_weights_url", ""),
     }

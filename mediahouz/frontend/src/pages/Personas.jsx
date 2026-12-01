@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { listPersonas, createPersona, deletePersona } from '../api/client'
+import { useEffect, useRef, useState } from 'react'
+import { listPersonas, createPersona, deletePersona, uploadCharacterImages,
+         listVoices, startLoraTraining, getLoraTrainingStatus } from '../api/client'
 import './Page.css'
 import './Personas.css'
 
@@ -13,11 +14,16 @@ const AVATAR_GRADIENTS = [
   'linear-gradient(135deg,#2980b9,#6dd5fa)',
 ]
 
-const WIZARD_STEPS = ['Identity', 'Audience', 'Visual style', 'Signature', 'Review']
+// Step indices
+// 0 Identity | 1 Audience | 2 Voice | 3 Visual style | 4 Character | 5 Signature | 6 Review
+const WIZARD_STEPS = ['Identity', 'Audience', 'Voice', 'Visual style', 'Character', 'Signature', 'Review']
 
 const DEFAULT_FORM = {
   name: '', niche: '', audience: '', voice_tone: '',
-  lora_style: 'Cinematic Gold', signature_situations: '', recurring_prop: '',
+  lora_style: 'Cinematic Gold',
+  lora_weights_url: '',
+  elevenlabs_voice_id: '',
+  signature_situations: '', recurring_prop: '',
   avatar_color: AVATAR_GRADIENTS[0],
 }
 
@@ -29,11 +35,77 @@ export default function Personas() {
   const [form, setForm] = useState({ ...DEFAULT_FORM })
   const [saving, setSaving] = useState(false)
 
+  // Voice picker
+  const [voices, setVoices]           = useState([])
+  const [voiceFilter, setVoiceFilter] = useState('All')
+
+  // Character image state
+  const [refFiles, setRefFiles]       = useState([])
+  const [refPreviews, setRefPreviews] = useState([])
+  const [charStatus, setCharStatus]   = useState('')
+  const fileInputRef = useRef(null)
+
+  // LoRA training state per persona card {id: status}
+  const [trainingStatus, setTrainingStatus] = useState({})
+
   useEffect(() => {
     listPersonas().then(setPersonas).finally(() => setLoading(false))
+    listVoices().then(setVoices).catch(() => {})
   }, [])
 
-  function openWizard() { setForm({ ...DEFAULT_FORM }); setStep(0); setShowWizard(true) }
+  function openWizard() {
+    setForm({ ...DEFAULT_FORM })
+    setStep(0)
+    setRefFiles([])
+    setRefPreviews([])
+    setCharStatus('')
+    setVoiceFilter('All')
+    setShowWizard(true)
+  }
+
+  async function handleTrainLora(personaId) {
+    setTrainingStatus(ts => ({ ...ts, [personaId]: 'training' }))
+    try {
+      await startLoraTraining(personaId)
+      // Poll every 60s
+      const poll = setInterval(async () => {
+        const st = await getLoraTrainingStatus(personaId).catch(() => null)
+        if (!st) return
+        setTrainingStatus(ts => ({ ...ts, [personaId]: st.lora_training_status }))
+        if (st.lora_training_status === 'ready') {
+          // Update persona in list with new weights URL
+          setPersonas(prev => prev.map(p =>
+            p.persona_id === personaId
+              ? { ...p, lora_weights_url: st.lora_weights_url, lora_training_status: 'ready' }
+              : p
+          ))
+          clearInterval(poll)
+        }
+        if (st.lora_training_status === 'failed') clearInterval(poll)
+      }, 60000)
+    } catch (e) {
+      setTrainingStatus(ts => ({ ...ts, [personaId]: 'error' }))
+      alert(e.message)
+    }
+  }
+
+  function handleFileChange(e) {
+    const files = Array.from(e.target.files || [])
+    if (!files.length) return
+    // Revoke old previews
+    refPreviews.forEach(URL.revokeObjectURL)
+    const limited = files.slice(0, 5)
+    setRefFiles(limited)
+    setRefPreviews(limited.map(f => URL.createObjectURL(f)))
+  }
+
+  function removePreview(idx) {
+    URL.revokeObjectURL(refPreviews[idx])
+    const nf = refFiles.filter((_, i) => i !== idx)
+    const np = refPreviews.filter((_, i) => i !== idx)
+    setRefFiles(nf)
+    setRefPreviews(np)
+  }
 
   async function handleCreate() {
     setSaving(true)
@@ -43,6 +115,25 @@ export default function Personas() {
         signature_situations: form.signature_situations.split('\n').map(s => s.trim()).filter(Boolean),
       }
       const p = await createPersona(payload)
+
+      // Upload character reference images if the user selected any
+      if (refFiles.length >= 2) {
+        setCharStatus('uploading')
+        try {
+          const result = await uploadCharacterImages(p.persona_id, refFiles)
+          setCharStatus(result.character_sheet_status === 'preparing' ? 'preparing' : 'done')
+          // Merge updated fields back
+          p.ref_image_urls = result.urls
+          p.character_sheet_job_id = result.character_sheet_job_id
+          p.character_sheet_status = result.character_sheet_status
+        } catch {
+          // Non-fatal — persona is created, images just didn't upload
+          setCharStatus('skipped')
+        }
+      } else {
+        setCharStatus('skipped')
+      }
+
       setPersonas(prev => [p, ...prev])
       setShowWizard(false)
     } finally {
@@ -82,6 +173,14 @@ export default function Personas() {
             <div key={p.persona_id} className="persona-card card">
               <div className="persona-card-header" style={{ background: p.avatar_color }}>
                 <div className="persona-avatar-lg">{p.name[0]}</div>
+                {/* Character sheet badge */}
+                {p.character_sheet_status && p.character_sheet_status !== 'none' && (
+                  <div className={`char-badge char-badge--${p.character_sheet_status}`}>
+                    {p.character_sheet_status === 'ready'    && '✓ AI Character'}
+                    {p.character_sheet_status === 'preparing' && '⏳ Building sheet…'}
+                    {p.character_sheet_status === 'failed'   && '⚠ Sheet failed'}
+                  </div>
+                )}
               </div>
               <div className="persona-card-body">
                 <div className="persona-name">{p.name}</div>
@@ -90,6 +189,16 @@ export default function Personas() {
                   <span className="badge" style={{ background:'var(--bg-hover)', color:'var(--fg-muted)' }}>{p.lora_style}</span>
                 </div>
                 <div className="persona-voice">"{p.voice_tone}"</div>
+                {p.ref_image_urls?.length > 0 && (
+                  <div className="persona-ref-thumbs">
+                    {p.ref_image_urls.slice(0, 3).map((url, i) => (
+                      <img key={i} src={url} alt="" className="persona-ref-thumb" />
+                    ))}
+                    {p.ref_image_urls.length > 3 && (
+                      <div className="persona-ref-more">+{p.ref_image_urls.length - 3}</div>
+                    )}
+                  </div>
+                )}
                 {p.signature_situations?.length > 0 && (
                   <div className="persona-sigs">
                     {p.signature_situations.slice(0,2).map(s => (
@@ -97,6 +206,33 @@ export default function Personas() {
                     ))}
                   </div>
                 )}
+                {/* LoRA training status / button */}
+                {(() => {
+                  const ts = trainingStatus[p.persona_id] || p.lora_training_status || 'none'
+                  const hasRefs = p.ref_image_urls?.length >= 2
+                  const hasWeights = !!p.lora_weights_url
+                  if (ts === 'training') return (
+                    <div className="lora-train-status lora-train-status--training">
+                      <span className="spinner" style={{ width:12, height:12, borderWidth:2 }} />
+                      Training LoRA… (~15–30 min)
+                    </div>
+                  )
+                  if (ts === 'ready' || hasWeights) return (
+                    <div className="lora-train-status lora-train-status--ready">
+                      ✓ LoRA trained · <span style={{ fontFamily:'monospace', fontSize:11 }}>{p.lora_weights_url}</span>
+                    </div>
+                  )
+                  if (ts === 'failed') return (
+                    <div className="lora-train-status lora-train-status--failed">⚠ Training failed</div>
+                  )
+                  if (hasRefs && !hasWeights) return (
+                    <button className="btn btn-ghost lora-train-btn" onClick={() => handleTrainLora(p.persona_id)}>
+                      🧠 Train LoRA
+                    </button>
+                  )
+                  return null
+                })()}
+
                 <div className="persona-card-actions">
                   <button
                     className="btn btn-ghost"
@@ -126,6 +262,7 @@ export default function Personas() {
             </div>
 
             <div className="wizard-body">
+              {/* Step 0 — Identity */}
               {step === 0 && (
                 <>
                   <h3 className="wizard-title">Give your persona an identity</h3>
@@ -156,6 +293,7 @@ export default function Personas() {
                 </>
               )}
 
+              {/* Step 1 — Audience */}
               {step === 1 && (
                 <>
                   <h3 className="wizard-title">Who is this persona for?</h3>
@@ -166,24 +304,168 @@ export default function Personas() {
                 </>
               )}
 
+              {/* Step 2 — Voice */}
               {step === 2 && (
                 <>
-                  <h3 className="wizard-title">Choose a visual style (LoRA)</h3>
-                  <div className="lora-grid">
-                    {LORA_STYLES.map(s => (
+                  <h3 className="wizard-title">Choose a voice</h3>
+                  <p className="wizard-desc">This voice will be used for the AI voiceover in every video this persona appears in.</p>
+
+                  {/* Gender filter */}
+                  <div style={{ display:'flex', gap:8, marginBottom:16 }}>
+                    {['All', 'Female', 'Male'].map(g => (
                       <button
-                        key={s}
-                        className={['lora-pill', form.lora_style === s && 'active'].filter(Boolean).join(' ')}
-                        onClick={() => set('lora_style', s)}
+                        key={g}
+                        className={['filter-chip', voiceFilter === g && 'active'].filter(Boolean).join(' ')}
+                        onClick={() => setVoiceFilter(g)}
                       >
-                        {s}
+                        {g}
                       </button>
                     ))}
+                  </div>
+
+                  <div className="voice-grid">
+                    {voices
+                      .filter(v => voiceFilter === 'All' || v.gender === voiceFilter)
+                      .map(v => (
+                        <button
+                          key={v.voice_id}
+                          className={['voice-card', form.elevenlabs_voice_id === v.voice_id && 'active'].filter(Boolean).join(' ')}
+                          onClick={() => set('elevenlabs_voice_id', v.voice_id)}
+                        >
+                          <div className="voice-name">{v.name}</div>
+                          <div className="voice-meta">
+                            {v.accent && <span className="voice-tag">{v.accent}</span>}
+                            {v.gender && <span className="voice-tag">{v.gender}</span>}
+                          </div>
+                          {v.description && <div className="voice-desc">{v.description}</div>}
+                          {v.preview_url && (
+                            <audio
+                              src={v.preview_url}
+                              controls
+                              preload="none"
+                              style={{ width:'100%', height:28, marginTop:8 }}
+                              onClick={e => e.stopPropagation()}
+                            />
+                          )}
+                          {form.elevenlabs_voice_id === v.voice_id && (
+                            <div className="voice-selected-mark">✓</div>
+                          )}
+                        </button>
+                      ))
+                    }
+                  </div>
+
+                  {form.elevenlabs_voice_id && (
+                    <p style={{ fontSize:13, color:'var(--fg-muted)', marginTop:12 }}>
+                      Selected: <strong>{voices.find(v => v.voice_id === form.elevenlabs_voice_id)?.name || form.elevenlabs_voice_id}</strong>
+                    </p>
+                  )}
+                </>
+              )}
+
+              {/* Step 3 — Visual style */}
+              {step === 3 && (
+                <>
+                  <h3 className="wizard-title">Visual style & LoRA weights</h3>
+                  <div className="form-group">
+                    <label>Visual style</label>
+                    <div className="lora-grid">
+                      {LORA_STYLES.map(s => (
+                        <button
+                          key={s}
+                          className={['lora-pill', form.lora_style === s && 'active'].filter(Boolean).join(' ')}
+                          onClick={() => set('lora_style', s)}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="form-group" style={{ marginTop: 20 }}>
+                    <label>LoRA weights (Replicate model ID)</label>
+                    <input
+                      value={form.lora_weights_url}
+                      onChange={e => set('lora_weights_url', e.target.value)}
+                      placeholder="e.g. username/victoria-sterling-lora"
+                    />
+                    <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 4 }}>
+                      Trained once per persona — locks face & body across every scene and video.
+                      Leave blank to use text-to-video without a fixed character.
+                    </div>
                   </div>
                 </>
               )}
 
-              {step === 3 && (
+              {/* Step 4 — Character reference images */}
+              {step === 4 && (
+                <>
+                  <h3 className="wizard-title">Upload character reference images</h3>
+                  <p className="wizard-desc">
+                    Upload 2–5 photos of your AI influencer (face close-up + full body). These are stored as
+                    reference images alongside the persona's LoRA weights.
+                    <span className="wizard-optional"> — optional, skip if not needed</span>
+                  </p>
+
+                  {/* Upload area */}
+                  <div
+                    className="char-upload-zone"
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={e => e.preventDefault()}
+                    onDrop={e => {
+                      e.preventDefault()
+                      const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'))
+                      if (!files.length) return
+                      refPreviews.forEach(URL.revokeObjectURL)
+                      const limited = files.slice(0, 5)
+                      setRefFiles(limited)
+                      setRefPreviews(limited.map(f => URL.createObjectURL(f)))
+                    }}
+                  >
+                    {refPreviews.length === 0 ? (
+                      <>
+                        <div className="char-upload-icon">📷</div>
+                        <div className="char-upload-label">Click or drag photos here</div>
+                        <div className="char-upload-hint">2–5 images · face & full body · JPG/PNG</div>
+                      </>
+                    ) : (
+                      <div className="char-preview-grid">
+                        {refPreviews.map((src, i) => (
+                          <div key={i} className="char-preview-item">
+                            <img src={src} alt="" className="char-preview-img" />
+                            <button
+                              className="char-preview-remove"
+                              onClick={e => { e.stopPropagation(); removePreview(i) }}
+                            >×</button>
+                          </div>
+                        ))}
+                        {refPreviews.length < 5 && (
+                          <div className="char-preview-add">
+                            <span>+</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={handleFileChange}
+                  />
+
+                  {refFiles.length > 0 && refFiles.length < 2 && (
+                    <p className="char-warn">Select at least 2 images for the character sheet, or skip this step.</p>
+                  )}
+                  {refFiles.length >= 2 && (
+                    <p className="char-ok">✓ {refFiles.length} image{refFiles.length > 1 ? 's' : ''} selected — reference photos will be stored with this persona.</p>
+                  )}
+                </>
+              )}
+
+              {/* Step 5 — Signature */}
+              {step === 5 && (
                 <>
                   <h3 className="wizard-title">Signature situations & prop</h3>
                   <div className="form-group">
@@ -202,16 +484,33 @@ export default function Personas() {
                 </>
               )}
 
-              {step === 4 && (
+              {/* Step 6 — Review */}
+              {step === 6 && (
                 <>
                   <h3 className="wizard-title">Review your persona</h3>
                   <div className="review-grid">
                     <div className="review-row"><span>Name</span><strong>{form.name || '—'}</strong></div>
                     <div className="review-row"><span>Niche</span><strong>{form.niche || '—'}</strong></div>
-                    <div className="review-row"><span>Voice</span><strong>{form.voice_tone || '—'}</strong></div>
+                    <div className="review-row"><span>Voice tone</span><strong>{form.voice_tone || '—'}</strong></div>
+                    <div className="review-row">
+                      <span>ElevenLabs voice</span>
+                      <strong>{form.elevenlabs_voice_id
+                        ? (voices.find(v => v.voice_id === form.elevenlabs_voice_id)?.name || form.elevenlabs_voice_id)
+                        : '— default'}
+                      </strong>
+                    </div>
                     <div className="review-row"><span>Audience</span><strong>{form.audience || '—'}</strong></div>
                     <div className="review-row"><span>LoRA style</span><strong>{form.lora_style}</strong></div>
+                    <div className="review-row"><span>LoRA weights</span><strong>{form.lora_weights_url || '— train after creating'}</strong></div>
                     <div className="review-row"><span>Prop</span><strong>{form.recurring_prop || '—'}</strong></div>
+                    <div className="review-row">
+                      <span>Reference photos</span>
+                      <strong>
+                        {refFiles.length >= 2
+                          ? `${refFiles.length} photos — train LoRA from the card after saving`
+                          : 'None — add from persona card'}
+                      </strong>
+                    </div>
                   </div>
                 </>
               )}
@@ -221,11 +520,42 @@ export default function Personas() {
               <button className="btn btn-ghost" onClick={() => { if (step === 0) setShowWizard(false); else setStep(s => s - 1) }}>
                 {step === 0 ? 'Cancel' : '← Back'}
               </button>
+
+              {/* Voice step: allow skipping */}
+              {step === 2 && (
+                <button
+                  className="btn btn-ghost"
+                  style={{ marginLeft:'auto', marginRight:8 }}
+                  onClick={() => setStep(s => s + 1)}
+                >
+                  Skip
+                </button>
+              )}
+
+              {/* Character step: allow skipping */}
+              {step === 4 && (
+                <button
+                  className="btn btn-ghost"
+                  style={{ marginLeft:'auto', marginRight:8 }}
+                  onClick={() => { setRefFiles([]); setRefPreviews([]); setStep(s => s + 1) }}
+                >
+                  Skip
+                </button>
+              )}
+
               {step < WIZARD_STEPS.length - 1 ? (
-                <button className="btn btn-primary" onClick={() => setStep(s => s + 1)}>Next →</button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => setStep(s => s + 1)}
+                  disabled={step === 4 && refFiles.length > 0 && refFiles.length < 2}
+                >
+                  Next →
+                </button>
               ) : (
                 <button className="btn btn-primary" onClick={handleCreate} disabled={saving}>
-                  {saving ? <span className="spinner" style={{width:16,height:16}} /> : 'Create persona'}
+                  {saving
+                    ? <><span className="spinner" style={{width:16,height:16}} /> {charStatus === 'uploading' ? 'Uploading…' : charStatus === 'preparing' ? 'Building sheet…' : 'Creating…'}</>
+                    : 'Create persona'}
                 </button>
               )}
             </div>
