@@ -160,7 +160,7 @@ async def upload_character_images(
 
     # Store reference image URLs — used alongside the persona's LoRA weights
     # for consistent face+body generation via Replicate Flux Dev LoRA.
-    p.ref_image_urls = json.dumps(urls)
+    p.ref_image_urls = urls
     p.character_sheet_status = "ready"
     session.add(p); session.commit()
 
@@ -179,7 +179,7 @@ def character_sheet_status(pid: int, user: User = Depends(get_current_user), ses
     return {
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
-        "ref_image_urls": json.loads(p.ref_image_urls or "[]"),
+        "ref_image_urls": p.ref_image_urls or [],
     }
 
 
@@ -187,6 +187,34 @@ def character_sheet_status(pid: int, user: User = Depends(get_current_user), ses
 def list_personas(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
     ps = session.exec(select(Persona).where(Persona.user_id == user.id)).all()
     return [_fmt(p) for p in ps]
+
+
+@router.get("/voices")
+def list_voices():
+    """Return available ElevenLabs voices. Live fetch if API key is set, else curated fallback."""
+    if ELEVENLABS_API_KEY:
+        try:
+            resp = httpx.get(
+                "https://api.elevenlabs.io/v1/voices",
+                headers={"xi-api-key": ELEVENLABS_API_KEY},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                voices = resp.json().get("voices", [])
+                return [
+                    {
+                        "voice_id":    v["voice_id"],
+                        "name":        v["name"],
+                        "accent":      v.get("labels", {}).get("accent", ""),
+                        "gender":      v.get("labels", {}).get("gender", "").capitalize(),
+                        "description": v.get("labels", {}).get("description", ""),
+                        "preview_url": v.get("preview_url", ""),
+                    }
+                    for v in voices
+                ]
+        except Exception:
+            pass
+    return CURATED_VOICES
 
 
 @router.get("/{pid}")
@@ -235,7 +263,7 @@ def _fmt(p: Persona) -> dict:
         "signature_situations": json.loads(p.signature_situations or "[]"),
         "recurring_prop":      p.recurring_prop,
         "avatar_color":        p.avatar_color,
-        "ref_image_urls":      json.loads(p.ref_image_urls or "[]"),
+        "ref_image_urls":      p.ref_image_urls or [],
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
         "created_at":          p.created_at,
@@ -243,33 +271,6 @@ def _fmt(p: Persona) -> dict:
 
 
 # ── Voices ────────────────────────────────────────────────────────────────────
-
-@router.get("/voices")
-def list_voices():
-    """Return available ElevenLabs voices. Live fetch if API key is set, else curated fallback."""
-    if ELEVENLABS_API_KEY:
-        try:
-            resp = httpx.get(
-                "https://api.elevenlabs.io/v1/voices",
-                headers={"xi-api-key": ELEVENLABS_API_KEY},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                voices = resp.json().get("voices", [])
-                return [
-                    {
-                        "voice_id":    v["voice_id"],
-                        "name":        v["name"],
-                        "accent":      v.get("labels", {}).get("accent", ""),
-                        "gender":      v.get("labels", {}).get("gender", "").capitalize(),
-                        "description": v.get("labels", {}).get("description", ""),
-                        "preview_url": v.get("preview_url", ""),
-                    }
-                    for v in voices
-                ]
-        except Exception:
-            pass
-    return CURATED_VOICES
 
 
 # ── LoRA training ─────────────────────────────────────────────────────────────
@@ -359,7 +360,7 @@ def start_lora_training(
     if not p or p.user_id != user.id:
         raise HTTPException(404, "Persona not found")
 
-    ref_urls = json.loads(p.ref_image_urls or "[]")
+    ref_urls = p.ref_image_urls or []
     if len(ref_urls) < 2:
         raise HTTPException(400, "Upload at least 2 reference images before training")
     if not REPLICATE_API_TOKEN:
