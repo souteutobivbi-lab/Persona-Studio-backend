@@ -366,14 +366,7 @@ export default function Personas() {
               </div>
 
               {p.ref_image_urls && p.ref_image_urls.length > 0 && (
-                <div className="ref-strip">
-                  {p.ref_image_urls.slice(0, 4).map((url, i) => (
-                    <img key={i} src={url} alt="ref" className="ref-strip-thumb" />
-                  ))}
-                  {p.ref_image_urls.length > 4 && (
-                    <div className="ref-strip-more">+{p.ref_image_urls.length - 4}</div>
-                  )}
-                </div>
+                <img src={p.ref_image_urls[0]} alt="ref" className="persona-ref-img" />
               )}
 
               <div className="persona-card-footer">

@@ -267,3 +267,14 @@
 /* Create video button */
 .btn-create-video { font-size: 13px; padding: 6px 14px; background: #111; color: #fff; border: none; border-radius: 20px; cursor: pointer; font-weight: 500; }
 .btn-create-video:hover { background: #333; }
+
+/* Fix persona card appearance */
+.persona-card { background: #fff !important; border: 1px solid #e5e7eb !important; color: #111 !important; }
+.persona-name { color: #111 !important; }
+.persona-niche { color: #6b7280 !important; }
+.persona-card-footer { border-top: 1px solid #e5e7eb !important; }
+.lora-status.ready { color: #15803d !important; }
+.btn-create-video { background: #111 !important; color: #fff !important; }
+
+/* Single ref image on card */
+.persona-ref-img { width: 100%; height: 140px; object-fit: cover; border-radius: 10px; margin: 10px 0; display: block; }

@@ -160,7 +160,8 @@ async def upload_character_images(
 
     # Store reference image URLs — used alongside the persona's LoRA weights
     # for consistent face+body generation via Replicate Flux Dev LoRA.
-    p.ref_image_urls = urls
+    existing = p.ref_image_urls or []
+    p.ref_image_urls = existing + urls
     p.character_sheet_status = "ready"
     session.add(p); session.commit()
 
