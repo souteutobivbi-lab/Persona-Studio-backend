@@ -1,0 +1,359 @@
+import { useEffect, useState } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus } from '../api/client'
+import { useAuth } from '../store/auth'
+import './Page.css'
+import './Create.css'
+
+const NICHES = ['Luxury real estate', 'Fitness & motivation', 'Travel & lifestyle', 'Food & dining', 'Business & mindset', 'Relatable comedy']
+const MODES  = [
+  { value: 'cinematic',         label: 'Cinematic',         desc: 'Aspirational, visually rich storytelling' },
+  { value: 'narrative_comedy',  label: 'Relatable comedy',  desc: 'Deadpan, observational humour' },
+]
+const STEPS  = ['Niche', 'Script', 'Settings', 'Generating']
+
+export default function Create() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  const [step, setStep]       = useState(0)
+  const [niche, setNiche]     = useState('')
+  const [mode, setMode]       = useState('cinematic')
+  const [model, setModel]     = useState('kling-v3')
+  const [scenes, setScenes]   = useState(4)
+  const [aspectRatio, setAR]  = useState('9:16')
+  const [title, setTitle]     = useState('')
+  const [personaId, setPersonaId] = useState(null)
+  const [skillSheet, setSkillSheet] = useState('')
+
+  const [personas, setPersonas]   = useState([])
+  const [models, setModels]       = useState([])
+  const [estimate, setEstimate]   = useState(null)
+
+  const [scriptScenes, setScriptScenes] = useState([])
+  const [generating, setGenerating]     = useState(false)
+  const [videoId, setVideoId]           = useState(null)
+  const [videoStatus, setVideoStatus]   = useState(null)
+  const [error, setError]               = useState('')
+
+  // Pre-fill from template
+  useEffect(() => {
+    const tpl = location.state?.template
+    if (tpl) {
+      setNiche(tpl.niche)
+      setSkillSheet(tpl.skill_sheet || '')
+      setTitle(tpl.name)
+    }
+  }, [])
+
+  useEffect(() => {
+    listPersonas().then(setPersonas)
+    listModels().then(setModels)
+  }, [])
+
+  useEffect(() => {
+    if (!model) return
+    estimateCost(model, scenes).then(setEstimate)
+  }, [model, scenes])
+
+  // Poll video status while generating
+  useEffect(() => {
+    if (!videoId) return
+    const id = setInterval(async () => {
+      const st = await getVideoStatus(videoId).catch(() => null)
+      if (!st) return
+      setVideoStatus(st)
+      if (st.status === 'done' || st.status === 'error') clearInterval(id)
+    }, 3000)
+    return () => clearInterval(id)
+  }, [videoId])
+
+  async function handleGenerateScript() {
+    setGenerating(true)
+    setError('')
+    try {
+      const res = await generateScript({ niche, mode, scenes_count: scenes, skill_sheet: skillSheet })
+      setScriptScenes(res.scenes || [])
+      setTitle(title || `${niche} video`)
+      setStep(2)
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  async function handleCreate() {
+    setGenerating(true)
+    setError('')
+    setStep(3)
+    try {
+      const res = await createVideo({
+        title: title || `${niche} video`,
+        niche,
+        mode,
+        model,
+        aspect_ratio: aspectRatio,
+        persona_id: personaId || undefined,
+        scenes: scriptScenes,
+      })
+      setVideoId(res.video_id)
+    } catch (e) {
+      setError(e.message)
+      setGenerating(false)
+    }
+  }
+
+  return (
+    <div className="page">
+      {/* Progress bar */}
+      <div className="create-steps">
+        {STEPS.map((s, i) => (
+          <div key={s} className={['create-step', i === step && 'active', i < step && 'done'].filter(Boolean).join(' ')}>
+            <div className="cs-dot">{i < step ? '✓' : i + 1}</div>
+            <div className="cs-label">{s}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Step 0: Niche ───────────────────────────────────────────── */}
+      {step === 0 && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">What's this video about?</h2>
+
+          <div className="form-group">
+            <label>Niche</label>
+            <div className="niche-pill-grid">
+              {NICHES.map(n => (
+                <button key={n} className={['niche-pill', niche === n && 'active'].filter(Boolean).join(' ')} onClick={() => setNiche(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+            <input
+              placeholder="Or type your own niche…"
+              value={NICHES.includes(niche) ? '' : niche}
+              onChange={e => setNiche(e.target.value)}
+              style={{ marginTop:10 }}
+            />
+          </div>
+
+          <div className="form-group">
+            <label>Video style</label>
+            <div style={{ display:'flex', gap:12, flexWrap:'wrap' }}>
+              {MODES.map(m => (
+                <button key={m.value} className={['mode-card', mode === m.value && 'active'].filter(Boolean).join(' ')} onClick={() => setMode(m.value)}>
+                  <div className="mode-label">{m.label}</div>
+                  <div className="mode-desc">{m.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label>Persona (optional)</label>
+            <select value={personaId || ''} onChange={e => setPersonaId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">No persona</option>
+              {personas.map(p => <option key={p.persona_id} value={p.persona_id}>{p.name} ({p.niche})</option>)}
+            </select>
+          </div>
+
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => navigate('/app')}>Cancel</button>
+            <button className="btn btn-primary" disabled={!niche || generating} onClick={() => setStep(1)}>
+              Next: Write script →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 1: Script ──────────────────────────────────────────── */}
+      {step === 1 && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">Generate or write your script</h2>
+
+          <div className="form-group">
+            <label>Video title</label>
+            <input value={title} onChange={e => setTitle(e.target.value)} placeholder={`${niche} — your title`} />
+          </div>
+
+          <div className="form-group">
+            <label>Number of scenes</label>
+            <div style={{ display:'flex', gap:8 }}>
+              {[2,3,4,5,6].map(n => (
+                <button key={n} className={['filter-chip', scenes === n && 'active'].filter(Boolean).join(' ')} onClick={() => setScenes(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label>Skill sheet context (optional)</label>
+            <textarea
+              rows={5}
+              value={skillSheet}
+              onChange={e => setSkillSheet(e.target.value)}
+              placeholder="Paste your skill sheet or leave blank to auto-generate from the niche…"
+            />
+          </div>
+
+          {error && <div className="create-error">{error}</div>}
+
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => setStep(0)}>← Back</button>
+            <button className="btn btn-primary" disabled={generating} onClick={handleGenerateScript}>
+              {generating ? <><span className="spinner" style={{width:16,height:16}} /> Generating…</> : 'Generate script →'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 2: Settings + script review ───────────────────────── */}
+      {step === 2 && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">Review script & settings</h2>
+
+          {/* Script scenes */}
+          <div className="form-group">
+            <label>Script ({scriptScenes.length} scenes)</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+              {scriptScenes.map((sc, i) => (
+                <div key={i} className="scene-card card">
+                  <div className="scene-num">Scene {i + 1}</div>
+                  <div className="scene-prompt">{sc.visual_description || sc.prompt || JSON.stringify(sc)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Model */}
+          <div className="form-group">
+            <label>AI model</label>
+            <select value={model} onChange={e => setModel(e.target.value)}>
+              {models.map(m => (
+                <option key={m.model_id} value={m.model_id}>
+                  {m.name} — {m.tier} — ${m.price_per_sec}/sec{m.has_audio ? ' 🔊' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Aspect ratio */}
+          <div className="form-group">
+            <label>Aspect ratio</label>
+            <div style={{ display:'flex', gap:8 }}>
+              {['9:16', '16:9', '1:1'].map(r => (
+                <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Cost estimate */}
+          {estimate && (
+            <div className="cost-estimate card">
+              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated cost</div>
+              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>{estimate.credits} credits</div>
+              <div style={{ fontSize:13, color:'var(--fg-muted)' }}>
+                ${estimate.total_usd} · {estimate.scenes} scenes × {estimate.seconds_per_scene}s
+              </div>
+              {user?.credits < estimate.credits && (
+                <div style={{ color:'#DC2626', fontSize:13, marginTop:6 }}>
+                  ⚠ You have {user.credits} credits — not enough for this generation.
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && <div className="create-error">{error}</div>}
+
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => setStep(1)}>← Back</button>
+            <button
+              className="btn btn-primary"
+              disabled={generating || (estimate && user?.credits < estimate.credits)}
+              onClick={handleCreate}
+            >
+              Generate video →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 3: Generating ──────────────────────────────────────── */}
+      {step === 3 && (
+        <div className="create-panel card" style={{ textAlign:'center', padding:'60px 40px' }}>
+          {(!videoStatus || videoStatus.status === 'pending' || videoStatus.status === 'generating') && (
+            <>
+              <div className="gen-spinner">
+                <div className="spinner" style={{ width:48, height:48, borderWidth:4 }} />
+              </div>
+              <h2 className="create-ttl" style={{ marginTop:24, marginBottom:8 }}>
+                {videoStatus?.status === 'generating' ? 'Generating scenes…' : 'Starting up…'}
+              </h2>
+              {videoStatus?.status === 'generating' && (
+                <>
+                  <div style={{ color:'var(--fg-muted)', marginBottom:16 }}>
+                    Scene {videoStatus.current_scene} of {videoStatus.total_scenes}
+                  </div>
+                  <div style={{ width:280, margin:'0 auto', background:'var(--border)', borderRadius:100, height:6 }}>
+                    <div style={{ width:`${videoStatus.progress}%`, background:'var(--accent)', height:'100%', borderRadius:100, transition:'width .4s' }} />
+                  </div>
+                  <div style={{ fontSize:13, color:'var(--fg-muted)', marginTop:8 }}>{videoStatus.progress}%</div>
+                </>
+              )}
+              <p style={{ color:'var(--fg-muted)', fontSize:14, marginTop:24 }}>
+                You can leave this page — your video will be in My Videos when it's done.
+              </p>
+              <button className="btn btn-ghost" style={{ marginTop:20 }} onClick={() => navigate('/app/videos')}>
+                Go to My videos →
+              </button>
+            </>
+          )}
+
+          {videoStatus?.status === 'done' && (
+            <>
+              <div style={{ fontSize:48, marginBottom:16 }}>🎉</div>
+              <h2 className="create-ttl">Video ready!</h2>
+              <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:24 }}>
+                Your video has been generated successfully.
+              </p>
+              {videoStatus.output_path && (
+                <div style={{ fontSize:13, color:'var(--fg-muted)', wordBreak:'break-all', background:'var(--bg-hover)', padding:'10px 16px', borderRadius:'var(--radius-sm)', marginBottom:20 }}>
+                  {videoStatus.output_path}
+                </div>
+              )}
+              <button className="btn btn-primary" onClick={() => navigate('/app/videos')}>
+                View in My videos →
+              </button>
+            </>
+          )}
+
+          {videoStatus?.status === 'error' && (
+            <>
+              <div style={{ fontSize:48, marginBottom:16 }}>⚠️</div>
+              <h2 className="create-ttl">Generation failed</h2>
+              <div style={{ color:'#DC2626', fontSize:14, marginBottom:24 }}>{videoStatus.error}</div>
+              <div style={{ display:'flex', gap:12, justifyContent:'center' }}>
+                <button className="btn btn-ghost" onClick={() => { setStep(2); setVideoId(null); setVideoStatus(null) }}>Try again</button>
+                <button className="btn btn-primary" onClick={() => navigate('/app/videos')}>My videos</button>
+              </div>
+            </>
+          )}
+
+          {error && !videoId && (
+            <>
+              <div style={{ fontSize:48, marginBottom:16 }}>⚠️</div>
+              <h2 className="create-ttl">Could not start</h2>
+              <div style={{ color:'#DC2626', fontSize:14, marginBottom:24 }}>{error}</div>
+              <button className="btn btn-ghost" onClick={() => { setStep(2); setError('') }}>← Go back</button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
