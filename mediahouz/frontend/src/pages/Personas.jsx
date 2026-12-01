@@ -55,6 +55,7 @@ export default function Personas() {
   const [personas, setPersonas]     = useState([])
   const [voices, setVoices]         = useState([])
   const [loading, setLoading]       = useState(true)
+  const [imgUrls, setImgUrls]       = useState({})
   const [wizardOpen, setWizardOpen] = useState(false)
   const [step, setStep]             = useState(0)
   const [form, setForm]             = useState(EMPTY)
@@ -377,9 +378,7 @@ export default function Personas() {
                 </div>
               </div>
 
-              {p.ref_image_urls && p.ref_image_urls.length > 0 && (
-                <img src={`/api/personas/${p.id}/ref-image?t=${p.updated_at || p.id}`} alt="ref" className="persona-ref-img" />
-              )}
+              {imgUrls[p.id] && <img src={imgUrls[p.id]} alt="ref" className="persona-ref-img" />}
 
               <div className="persona-card-footer">
               <label style={{cursor:"pointer",padding:"4px 12px",borderRadius:"20px",background:"#f3f4f6",border:"1px solid #ddd",fontSize:"13px",fontWeight:"500"}}>+ Photos<input type="file" multiple accept="image/*" style={{display:"none"}} onChange={(e)=>uploadRefImages(p.id,e.target.files)} /></label>
@@ -437,6 +436,9 @@ export default function Personas() {
     </div>
   )
 }
+
+
+
 
 
 
