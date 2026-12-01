@@ -84,6 +84,18 @@ export default function Personas() {
     } catch {}
   }
 
+  async function uploadRefImages(pid, files) {
+    const arr = Array.from(files);
+    for (let i = 0; i < arr.length; i += 5) {
+      const batch = arr.slice(i, i + 5);
+      const fd = new FormData();
+      batch.forEach(f => fd.append('files', f));
+      await fetch(`/api/personas/${pid}/character-images`, {
+        method: 'POST', headers: authHeaders(), body: fd
+      });
+    }
+    loadPersonas();
+  }
   async function trainLora(personaId) {
     if (!confirm('Start LoRA training for this persona? This takes ~2 minutes and costs ~$2.')) return
     await fetch('/api/personas/' + personaId + '/train-lora', {
@@ -366,7 +378,7 @@ export default function Personas() {
               </div>
 
               {p.ref_image_urls && p.ref_image_urls.length > 0 && (
-                <img src={p.ref_image_urls[0]} alt="ref" className="persona-ref-img" />
+                <img src={`/api/personas/${p.id}/ref-image`} alt="ref" className="persona-ref-img" />
               )}
 
               <div className="persona-card-footer">
@@ -424,3 +436,4 @@ export default function Personas() {
     </div>
   )
 }
+

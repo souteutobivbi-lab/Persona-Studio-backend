@@ -405,3 +405,15 @@ def lora_training_status(
         "lora_training_id":     getattr(p, "lora_training_id", ""),
         "lora_weights_url":     getattr(p, "lora_weights_url", ""),
     }
+
+@router.get("/{pid}/ref-image")
+async def proxy_ref_image(pid: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
+    import httpx
+    from fastapi.responses import Response as FastAPIResponse
+    p = db.query(Persona).filter(Persona.id == pid, Persona.user_id == current_user.id).first()
+    if not p or not (p.ref_image_urls or []):
+        raise HTTPException(status_code=404, detail="No image")
+    url = p.ref_image_urls[0]
+    async with httpx.AsyncClient() as client:
+        r = await client.get(url)
+    return FastAPIResponse(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"))
