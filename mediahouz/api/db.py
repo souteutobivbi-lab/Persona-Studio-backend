@@ -71,7 +71,8 @@ class Persona(SQLModel, table=True):
     lora_training_status: str   = "none" # none | training | ready | failed
     signature_situations: str   = "[]"   # JSON list
     recurring_prop: str         = ""
-    avatar_color: str           = "linear-gradient(135deg,#9b59b6,#6c3483)"
+    skillsheet_id: Optional[int] = None
+        avatar_color: str           = "linear-gradient(135deg,#9b59b6,#6c3483)"
     created_at:   datetime       = Field(default_factory=datetime.utcnow)
 
 

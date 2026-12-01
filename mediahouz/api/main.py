@@ -19,6 +19,7 @@ from .routes.videos   import router as videos_router
 from .routes.scripts  import router as scripts_router
 from .routes.personas import router as personas_router
 from .routes.misc     import router as misc_router
+from .routes.skillsheets import router as skillsheets_router
 
 FRONTEND_DIR = Path(__file__).parent.parent / "frontend" / "dist"
 
@@ -56,6 +57,7 @@ app.include_router(videos_router)
 app.include_router(scripts_router)
 app.include_router(personas_router)
 app.include_router(misc_router)
+app.include_router(skillsheets_router)
 
 # â”€â”€ SERVE REACT FRONTEND (production) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # In development, Vite dev server runs separately on :5173
