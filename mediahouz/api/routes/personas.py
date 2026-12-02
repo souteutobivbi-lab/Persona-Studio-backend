@@ -26,7 +26,7 @@ from ..auth import User, get_current_user
 router = APIRouter(prefix="/api/personas", tags=["personas"])
 
 # ── ElevenLabs voices ─────────────────────────────────────────────────────────
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_KEY", os.getenv("ELEVENLABS_API_KEY", ""))
 
 CURATED_VOICES = [
     {"voice_id": "EXAVITQu4vr4xnSDxMaL", "name": "Sarah",    "accent": "American",      "gender": "Female", "description": "Calm, warm narration"},
