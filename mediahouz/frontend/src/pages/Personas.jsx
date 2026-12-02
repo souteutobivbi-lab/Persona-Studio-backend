@@ -73,7 +73,18 @@ export default function Personas() {
     setLoading(true)
     try {
       const r = await fetch('/api/personas', { headers: authHeaders() })
-      if (r.ok) setPersonas(await r.json())
+      if (r.ok) {
+        const data = await r.json()
+        setPersonas(data)
+        const urls = {}
+        await Promise.all(data.filter(p => p.ref_image_urls && p.ref_image_urls.length > 0).map(async p => {
+          try {
+            const ir = await fetch('/api/personas/' + p.id + '/ref-image', { headers: authHeaders() })
+            if (ir.ok) urls[p.id] = URL.createObjectURL(await ir.blob())
+          } catch {}
+        }))
+        setImgUrls(urls)
+      }
     } catch {}
     setLoading(false)
   }
@@ -436,6 +447,7 @@ export default function Personas() {
     </div>
   )
 }
+
 
 
 
