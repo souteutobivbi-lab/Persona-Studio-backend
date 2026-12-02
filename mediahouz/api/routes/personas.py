@@ -179,7 +179,7 @@ def character_sheet_status(pid: int, user: User = Depends(get_current_user), ses
     return {
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
-        "ref_image_urls": json.loads(p.ref_image_urls or "[]"),
+        "ref_image_urls": p.ref_image_urls if isinstance(p.ref_image_urls, list) else json.loads(p.ref_image_urls or "[]"),
     }
 
 
@@ -261,10 +261,10 @@ def _fmt(p: Persona) -> dict:
         "elevenlabs_voice_id": getattr(p, "elevenlabs_voice_id", ""),
         "lora_training_status": getattr(p, "lora_training_status", "none"),
         "lora_training_id":    getattr(p, "lora_training_id", ""),
-        "signature_situations": json.loads(p.signature_situations or "[]"),
+        "signature_situations": p.signature_situations if isinstance(p.signature_situations, list) else json.loads(p.signature_situations or "[]"),
         "recurring_prop":      p.recurring_prop,
         "avatar_color":        p.avatar_color,
-        "ref_image_urls":      json.loads(p.ref_image_urls or "[]"),
+        "ref_image_urls":      p.ref_image_urls if isinstance(p.ref_image_urls, list) else json.loads(p.ref_image_urls or "[]"),
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
         "created_at":          p.created_at,
@@ -360,7 +360,7 @@ def start_lora_training(
     if not p or p.user_id != user.id:
         raise HTTPException(404, "Persona not found")
 
-    ref_urls = json.loads(p.ref_image_urls or "[]")
+    ref_urls = p.ref_image_urls if isinstance(p.ref_image_urls, list) else json.loads(p.ref_image_urls or "[]")
     if len(ref_urls) < 2:
         raise HTTPException(400, "Upload at least 2 reference images before training")
     if not REPLICATE_API_TOKEN:
@@ -422,7 +422,7 @@ def proxy_ref_image(
     p = db.exec(select(Persona).where(Persona.id == pid, Persona.user_id == current_user.id)).first()
     if not p:
         raise HTTPException(status_code=404, detail="Persona not found")
-    urls = json.loads(p.ref_image_urls or "[]")
+    urls = p.ref_image_urls if isinstance(p.ref_image_urls, list) else json.loads(p.ref_image_urls or "[]")
     if not urls or idx >= len(urls):
         raise HTTPException(status_code=404, detail="No image at that index")
     raw = urls[idx]
