@@ -170,6 +170,22 @@ export async function listVoices() {
   return get('/api/personas/voices')
 }
 
+export async function cloneVoice(name, description, audioFiles) {
+  const token = getToken()
+  const formData = new FormData()
+  formData.append('name', name)
+  formData.append('description', description || '')
+  for (const f of audioFiles) formData.append('files', f)
+  const res = await fetch(`${BASE}/api/personas/voices/clone`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`)
+  return data
+}
+
 export async function startLoraTraining(personaId) {
   return post(`/api/personas/${personaId}/train-lora`, {})
 }

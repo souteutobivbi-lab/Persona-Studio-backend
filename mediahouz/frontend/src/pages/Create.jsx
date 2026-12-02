@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets, listVoices } from '../api/client'
+import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets, listVoices, cloneVoice } from '../api/client'
 import { useAuth } from '../store/auth'
 import './Page.css'
 import './Create.css'
@@ -41,6 +41,16 @@ export default function Create() {
   const [voices, setVoices]                 = useState([])
   const [voiceId, setVoiceId]               = useState('')
   const [voiceAudioUrl, setVoiceAudioUrl]   = useState(null) // preview URL after TTS
+  const [voiceSearch, setVoiceSearch]       = useState('')
+  const [voiceGenderFilter, setVoiceGenderFilter] = useState('All')
+  const [voiceAccentFilter, setVoiceAccentFilter] = useState('All')
+  const [playingVoiceId, setPlayingVoiceId] = useState(null)
+  const [audioRef]                          = useState({ current: null })
+  const [cloneName, setCloneName]           = useState('')
+  const [cloneDesc, setCloneDesc]           = useState('')
+  const [cloneFiles, setCloneFiles]         = useState([])
+  const [cloning, setCloning]               = useState(false)
+  const [customVoices, setCustomVoices]     = useState([])
 
   const [personas, setPersonas]       = useState([])
   const [skillSheets, setSkillSheets] = useState([])
@@ -444,67 +454,155 @@ export default function Create() {
       )}
 
       {/* ── Step 3 (talking head): Voiceover ────────────────────────── */}
-      {isTalkingHead && step === 3 && (
-        <div className="create-panel card">
-          <h2 className="create-ttl">Voiceover</h2>
-          <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:20 }}>
-            Choose a voice for the script. Personas with a saved voice are pre-selected.
-          </p>
+      {isTalkingHead && step === 3 && (() => {
+        const allVoices = [...voices, ...customVoices]
+        const accents = ['All', ...Array.from(new Set(allVoices.map(v => v.accent).filter(Boolean)))]
+        const filtered = allVoices.filter(v => {
+          const q = voiceSearch.toLowerCase()
+          const matchSearch = !q || v.name.toLowerCase().includes(q) || (v.accent||'').toLowerCase().includes(q) || (v.description||'').toLowerCase().includes(q)
+          const matchGender = voiceGenderFilter === 'All' || v.gender === voiceGenderFilter
+          const matchAccent = voiceAccentFilter === 'All' || v.accent === voiceAccentFilter
+          return matchSearch && matchGender && matchAccent
+        })
 
-          {/* Script preview */}
-          <div className="form-group">
-            <label>Script</label>
-            <div style={{ background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'12px 16px', fontSize:14, lineHeight:1.7, whiteSpace:'pre-wrap' }}>
-              {scriptOptions[chosenScript]?.script}
+        function playPreview(v) {
+          if (!v.preview_url) return
+          if (audioRef.current) { audioRef.current.pause(); audioRef.current = null }
+          if (playingVoiceId === v.voice_id) { setPlayingVoiceId(null); return }
+          const audio = new Audio(v.preview_url)
+          audioRef.current = audio
+          setPlayingVoiceId(v.voice_id)
+          audio.play()
+          audio.onended = () => setPlayingVoiceId(null)
+        }
+
+        async function handleClone() {
+          if (!cloneName || !cloneFiles.length) return
+          setCloning(true)
+          setError('')
+          try {
+            const newVoice = await cloneVoice(cloneName, cloneDesc, cloneFiles)
+            setCustomVoices(prev => [...prev, newVoice])
+            setVoiceId(newVoice.voice_id)
+            setCloneName(''); setCloneDesc(''); setCloneFiles([])
+          } catch(e) { setError(e.message) }
+          finally { setCloning(false) }
+        }
+
+        return (
+          <div className="create-panel card">
+            <h2 className="create-ttl">Voiceover</h2>
+            <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:20 }}>
+              Choose a voice. Personas with a saved voice are pre-selected.
+            </p>
+
+            {/* Script preview */}
+            <div className="form-group">
+              <label>Script</label>
+              <div style={{ background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'12px 16px', fontSize:14, lineHeight:1.7, whiteSpace:'pre-wrap', maxHeight:120, overflowY:'auto' }}>
+                {scriptOptions[chosenScript]?.script}
+              </div>
             </div>
-          </div>
 
-          {/* Voice picker */}
-          <div className="form-group">
-            <label>ElevenLabs voice</label>
-            {(() => {
-              const persona = personas.find(p => p.persona_id === personaId)
-              return persona?.elevenlabs_voice_id ? (
-                <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:8 }}>
-                  🎙 Persona voice pre-selected — you can change it below
-                </div>
-              ) : null
-            })()}
-            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
-              {voices.map(v => (
-                <button
-                  key={v.voice_id}
-                  className={['card', voiceId === v.voice_id && 'ss-picker-active'].filter(Boolean).join(' ')}
-                  style={{
-                    display:'flex', alignItems:'center', gap:12, padding:'10px 14px',
-                    background:'none', border: voiceId === v.voice_id ? '2px solid var(--accent)' : '2px solid transparent',
-                    cursor:'pointer', textAlign:'left', borderRadius:'var(--radius-sm)'
-                  }}
-                  onClick={() => setVoiceId(v.voice_id)}
-                >
-                  <span style={{ fontSize:18 }}>{v.gender === 'Female' ? '👩' : '👨'}</span>
-                  <div style={{ flex:1 }}>
-                    <div style={{ fontWeight:600, fontSize:14 }}>{v.name}</div>
-                    <div style={{ fontSize:12, color:'var(--fg-muted)' }}>{v.accent} · {v.description}</div>
+            {/* Search + filters */}
+            <div className="form-group">
+              <label>ElevenLabs voice
+                {(() => {
+                  const persona = personas.find(p => p.persona_id === personaId)
+                  return persona?.elevenlabs_voice_id
+                    ? <span style={{ fontWeight:400, color:'var(--fg-muted)', marginLeft:8 }}>🎙 Persona voice pre-selected</span>
+                    : null
+                })()}
+              </label>
+              <input
+                placeholder="Search voices…"
+                value={voiceSearch}
+                onChange={e => setVoiceSearch(e.target.value)}
+                style={{ marginBottom:10 }}
+              />
+              <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:12 }}>
+                {['All','Female','Male'].map(g => (
+                  <button key={g} className={['filter-chip', voiceGenderFilter===g&&'active'].filter(Boolean).join(' ')} onClick={() => setVoiceGenderFilter(g)}>{g}</button>
+                ))}
+                <span style={{ color:'var(--border)', margin:'0 4px' }}>|</span>
+                {accents.map(a => (
+                  <button key={a} className={['filter-chip', voiceAccentFilter===a&&'active'].filter(Boolean).join(' ')} onClick={() => setVoiceAccentFilter(a)}>{a}</button>
+                ))}
+              </div>
+
+              <div style={{ display:'flex', flexDirection:'column', gap:8, maxHeight:360, overflowY:'auto', paddingRight:4 }}>
+                {filtered.length === 0 && <div style={{ color:'var(--fg-muted)', fontSize:13, padding:'12px 0' }}>No voices match your filters.</div>}
+                {filtered.map(v => (
+                  <div
+                    key={v.voice_id}
+                    className="card"
+                    style={{
+                      display:'flex', alignItems:'center', gap:12, padding:'10px 14px',
+                      border: voiceId === v.voice_id ? '2px solid var(--accent)' : '2px solid transparent',
+                      cursor:'pointer', borderRadius:'var(--radius-sm)', flexShrink:0
+                    }}
+                    onClick={() => setVoiceId(v.voice_id)}
+                  >
+                    <span style={{ fontSize:18 }}>{v.gender === 'Female' ? '👩' : v.gender === 'Male' ? '👨' : '🎙'}</span>
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div style={{ fontWeight:600, fontSize:14 }}>{v.name}{v.category==='cloned'&&<span style={{fontSize:11,background:'var(--accent)',color:'#fff',padding:'1px 6px',borderRadius:100,marginLeft:8}}>Custom</span>}</div>
+                      <div style={{ fontSize:12, color:'var(--fg-muted)' }}>{v.accent}{v.description ? ` · ${v.description}` : ''}</div>
+                    </div>
+                    {v.preview_url && (
+                      <button
+                        onClick={e => { e.stopPropagation(); playPreview(v) }}
+                        style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'4px 10px', fontSize:12, cursor:'pointer', color:'var(--fg)', whiteSpace:'nowrap' }}
+                      >
+                        {playingVoiceId === v.voice_id ? '⏹ Stop' : '▶ Preview'}
+                      </button>
+                    )}
+                    {voiceId === v.voice_id && <span style={{ fontSize:11, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100, whiteSpace:'nowrap' }}>Selected</span>}
                   </div>
-                  {voiceId === v.voice_id && <span style={{ fontSize:11, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100 }}>Selected</span>}
+                ))}
+              </div>
+            </div>
+
+            {/* Clone voice */}
+            <details style={{ marginTop:16 }}>
+              <summary style={{ fontSize:14, fontWeight:600, cursor:'pointer', userSelect:'none' }}>
+                🎤 Clone a voice
+              </summary>
+              <div style={{ marginTop:12, display:'flex', flexDirection:'column', gap:10 }}>
+                <p style={{ fontSize:13, color:'var(--fg-muted)', margin:0 }}>
+                  Upload 1–5 audio clips (MP3/WAV, 30s–3min each) of the voice you want to clone.
+                </p>
+                <input placeholder="Voice name" value={cloneName} onChange={e => setCloneName(e.target.value)} />
+                <input placeholder="Description (optional)" value={cloneDesc} onChange={e => setCloneDesc(e.target.value)} />
+                <label className="btn btn-ghost" style={{ cursor:'pointer', fontSize:13, padding:'8px 14px', textAlign:'center' }}>
+                  📎 Upload audio files
+                  <input type="file" accept="audio/*" multiple hidden onChange={e => setCloneFiles(Array.from(e.target.files))} />
+                </label>
+                {cloneFiles.length > 0 && (
+                  <div style={{ fontSize:12, color:'var(--fg-muted)' }}>
+                    {cloneFiles.length} file{cloneFiles.length>1?'s':''} selected: {cloneFiles.map(f=>f.name).join(', ')}
+                  </div>
+                )}
+                <button
+                  className="btn btn-primary"
+                  disabled={!cloneName || !cloneFiles.length || cloning}
+                  onClick={handleClone}
+                  style={{ alignSelf:'flex-start' }}
+                >
+                  {cloning ? <><span className="spinner" style={{width:14,height:14}} /> Cloning…</> : 'Clone & add voice'}
                 </button>
-              ))}
+              </div>
+            </details>
+
+            {error && <div className="create-error">{error}</div>}
+            <div className="create-footer">
+              <button className="btn btn-ghost" onClick={() => setStep(2)}>← Back</button>
+              <button className="btn btn-primary" onClick={() => setStep(4)}>
+                Next: Settings →
+              </button>
             </div>
           </div>
-
-          {error && <div className="create-error">{error}</div>}
-          <div className="create-footer">
-            <button className="btn btn-ghost" onClick={() => setStep(2)}>← Back</button>
-            <button
-              className="btn btn-primary"
-              onClick={() => setStep(4)}
-            >
-              Next: Settings →
-            </button>
-          </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* ── Step 2 (cinematic) or Step 4 (talking head): Settings + review ── */}
       {step === settingsStep && (

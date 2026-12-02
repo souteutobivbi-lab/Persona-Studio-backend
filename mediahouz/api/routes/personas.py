@@ -218,6 +218,53 @@ def list_voices():
     return CURATED_VOICES
 
 
+@router.post("/voices/clone")
+async def clone_voice(
+    name: str = Form(...),
+    description: str = Form(""),
+    files: list[UploadFile] = File(...),
+    user: User = Depends(get_current_user),
+):
+    """Clone a voice from uploaded audio files using ElevenLabs IVC."""
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(400, "ElevenLabs API key not configured")
+
+    file_tuples = []
+    for f in files:
+        data = await f.read()
+        file_tuples.append(("files", (f.filename, data, f.content_type or "audio/mpeg")))
+
+    resp = httpx.post(
+        "https://api.elevenlabs.io/v1/voices/add",
+        headers={"xi-api-key": ELEVENLABS_API_KEY},
+        data={"name": name, "description": description},
+        files=file_tuples,
+        timeout=60,
+    )
+    if resp.status_code not in (200, 201):
+        raise HTTPException(resp.status_code, resp.text)
+
+    result = resp.json()
+    voice_id = result.get("voice_id", "")
+
+    # Fetch the new voice's details so we can return preview_url etc.
+    detail_resp = httpx.get(
+        f"https://api.elevenlabs.io/v1/voices/{voice_id}",
+        headers={"xi-api-key": ELEVENLABS_API_KEY},
+        timeout=10,
+    )
+    v = detail_resp.json() if detail_resp.status_code == 200 else {}
+    return {
+        "voice_id":    voice_id,
+        "name":        v.get("name", name),
+        "accent":      v.get("labels", {}).get("accent", "Custom"),
+        "gender":      v.get("labels", {}).get("gender", "").capitalize(),
+        "description": description or v.get("labels", {}).get("description", "Cloned voice"),
+        "preview_url": v.get("preview_url", ""),
+        "category":    "cloned",
+    }
+
+
 @router.get("/{pid}")
 def get_persona(pid: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
     p = session.get(Persona, pid)
