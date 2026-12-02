@@ -253,20 +253,48 @@ def list_voices():
 
 @router.get("/voices/{voice_id}/sample")
 def voice_sample(voice_id: str):
-    """Stream a short TTS sample for any ElevenLabs voice."""
-    from fastapi.responses import StreamingResponse
+    """
+    Proxy a voice preview to avoid browser CORS restrictions.
+    1. Try the ElevenLabs stored preview_url (fast, no TTS cost).
+    2. Fall back to on-demand TTS if no preview URL is known.
+    """
+    from fastapi.responses import Response
     if not ELEVENLABS_API_KEY:
         raise HTTPException(400, "ElevenLabs API key not configured")
-    sample_text = "Hey, this is what I sound like. I can help bring your script to life."
-    resp = httpx.post(
-        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream",
-        headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
-        json={"text": sample_text, "model_id": "eleven_turbo_v2", "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
-        timeout=20,
+
+    # Step 1: fetch voice details to get preview_url
+    detail = httpx.get(
+        f"https://api.elevenlabs.io/v1/voices/{voice_id}",
+        headers={"xi-api-key": ELEVENLABS_API_KEY},
+        timeout=10,
     )
-    if resp.status_code != 200:
-        raise HTTPException(resp.status_code, "Could not generate voice sample")
-    return StreamingResponse(iter([resp.content]), media_type="audio/mpeg")
+    preview_url = ""
+    if detail.status_code == 200:
+        preview_url = detail.json().get("preview_url", "")
+
+    if preview_url:
+        # Proxy the CDN audio — no CORS issue since request is server-side
+        cdn = httpx.get(preview_url, timeout=15, follow_redirects=True)
+        if cdn.status_code == 200:
+            return Response(
+                content=cdn.content,
+                media_type=cdn.headers.get("content-type", "audio/mpeg"),
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+
+    # Step 2: generate via TTS
+    sample_text = "Hey, this is what I sound like. I can bring your script to life."
+    tts = httpx.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+        headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+        json={"text": sample_text, "model_id": "eleven_turbo_v2",
+              "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
+        timeout=25,
+    )
+    if tts.status_code != 200:
+        raise HTTPException(502, "Could not generate voice sample")
+    return Response(content=tts.content, media_type="audio/mpeg",
+                    headers={"Cache-Control": "public, max-age=3600"})
 
 
 @router.post("/voices/clone")

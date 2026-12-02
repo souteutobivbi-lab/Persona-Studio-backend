@@ -468,12 +468,13 @@ export default function Create() {
         function playPreview(v) {
           if (audioRef.current) { audioRef.current.pause(); audioRef.current = null }
           if (playingVoiceId === v.voice_id) { setPlayingVoiceId(null); return }
-          const url = v.preview_url || `/api/personas/voices/${v.voice_id}/sample`
+          // Always proxy through backend to avoid CORS on ElevenLabs CDN
+          const url = `/api/personas/voices/${v.voice_id}/sample`
           const audio = new Audio(url)
           audioRef.current = audio
           setPlayingVoiceId(v.voice_id)
           audio.play().catch(() => setPlayingVoiceId(null))
-          audio.onended = () => setPlayingVoiceId(null)
+          audio.onended = () => { setPlayingVoiceId(null); audioRef.current = null }
         }
 
         async function handleClone() {
