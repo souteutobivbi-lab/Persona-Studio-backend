@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets } from '../api/client'
+import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets, listVoices } from '../api/client'
 import { useAuth } from '../store/auth'
 import './Page.css'
 import './Create.css'
 
 const NICHES = ['Luxury real estate', 'Fitness & motivation', 'Travel & lifestyle', 'Food & dining', 'Business & mindset', 'Relatable comedy']
 const MODES  = [
-  { value: 'cinematic',         label: 'Cinematic',         desc: 'Aspirational, visually rich storytelling' },
-  { value: 'narrative_comedy',  label: 'Relatable comedy',  desc: 'Deadpan, observational humour' },
+  { value: 'cinematic',    label: 'Cinematic',       desc: 'Aspirational, visually rich scene-by-scene storytelling' },
+  { value: 'talking_head', label: 'Talking head',    desc: 'Short-form persona script — hook, story, CTA' },
+  { value: 'narrative_comedy', label: 'Comedy',      desc: 'Deadpan, observational humour' },
 ]
-const STEPS  = ['Niche', 'Script', 'Settings', 'Generating']
+
+// Steps differ by mode
+const CINEMATIC_STEPS   = ['Niche', 'Script', 'Settings', 'Generating']
+const TALKINGHEAD_STEPS = ['Niche', 'Script', 'Choose', 'Voiceover', 'Settings', 'Generating']
 
 export default function Create() {
   const { user } = useAuth()
@@ -25,11 +29,18 @@ export default function Create() {
   const [aspectRatio, setAR]  = useState('9:16')
   const [title, setTitle]     = useState('')
   const [personaId, setPersonaId] = useState(null)
-  const [skillSheet, setSkillSheet] = useState('')          // full text pasted/selected
+  const [skillSheet, setSkillSheet] = useState('')
   const [selectedSheetId, setSelectedSheetId] = useState(null)
-  const [selectedCharLine, setSelectedCharLine] = useState('')  // character_line for LoRA prompt
+  const [selectedCharLine, setSelectedCharLine] = useState('')
   const [expandedSheet, setExpandedSheet] = useState(null)
   const [visualStyle, setVisualStyle] = useState('Cinematic Gold')
+
+  // Talking-head specific
+  const [scriptOptions, setScriptOptions]   = useState([])   // 4 options returned from backend
+  const [chosenScript, setChosenScript]     = useState(null) // index of chosen option
+  const [voices, setVoices]                 = useState([])
+  const [voiceId, setVoiceId]               = useState('')
+  const [voiceAudioUrl, setVoiceAudioUrl]   = useState(null) // preview URL after TTS
 
   const [personas, setPersonas]       = useState([])
   const [skillSheets, setSkillSheets] = useState([])
@@ -42,6 +53,9 @@ export default function Create() {
   const [videoStatus, setVideoStatus]   = useState(null)
   const [error, setError]               = useState('')
 
+  const isTalkingHead = mode === 'talking_head'
+  const STEPS = isTalkingHead ? TALKINGHEAD_STEPS : CINEMATIC_STEPS
+
   // Pre-fill from template or ?persona= query param
   useEffect(() => {
     const tpl = location.state?.template
@@ -50,7 +64,6 @@ export default function Create() {
       setSkillSheet(tpl.skill_sheet || '')
       setTitle(tpl.name)
     }
-    // Pre-select persona from URL query param e.g. /app/create?persona=6
     const params = new URLSearchParams(location.search)
     const pid = params.get('persona')
     if (pid) setPersonaId(Number(pid))
@@ -63,12 +76,15 @@ export default function Create() {
     if (!p) return
     if (p.niche) setNiche(p.niche)
     if (p.lora_style) setVisualStyle(p.lora_style)
+    // Auto-set voice if persona has one
+    if (p.elevenlabs_voice_id) setVoiceId(p.elevenlabs_voice_id)
   }, [personaId, personas])
 
   useEffect(() => {
     listPersonas().then(setPersonas)
     listModels().then(setModels)
     listSkillSheets().then(setSkillSheets)
+    listVoices().then(setVoices).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -93,9 +109,16 @@ export default function Create() {
     setError('')
     try {
       const res = await generateScript({ niche, mode, scenes_count: scenes, skill_sheet: skillSheet })
-      setScriptScenes(res.scenes || [])
-      setTitle(title || `${niche} video`)
-      setStep(2)
+      if (res.mode === 'talking_head' && res.scripts) {
+        setScriptOptions(res.scripts)
+        setChosenScript(0)
+        setTitle(title || `${niche} video`)
+        setStep(2) // → Choose step
+      } else {
+        setScriptScenes(res.scenes || [])
+        setTitle(title || `${niche} video`)
+        setStep(2) // → Settings step (cinematic)
+      }
     } catch (e) {
       setError(e.message)
     } finally {
@@ -103,11 +126,19 @@ export default function Create() {
     }
   }
 
+  // Settings step index differs by mode
+  const settingsStep = isTalkingHead ? 4 : 2
+  const generatingStep = isTalkingHead ? 5 : 3
+
   async function handleCreate() {
     setGenerating(true)
     setError('')
-    setStep(3)
+    setStep(generatingStep)
     try {
+      const chosenScriptText = isTalkingHead && scriptOptions[chosenScript]
+        ? scriptOptions[chosenScript].script
+        : undefined
+
       const res = await createVideo({
         title: title || `${niche} video`,
         niche,
@@ -116,7 +147,11 @@ export default function Create() {
         aspect_ratio: aspectRatio,
         persona_id: personaId || undefined,
         character_description: selectedCharLine || undefined,
-        scenes: scriptScenes,
+        scenes: isTalkingHead ? [] : scriptScenes,
+        script_text: chosenScriptText,
+        voice_id: voiceId || undefined,
+        voice_audio_url: voiceAudioUrl || undefined,
+        mode,
       })
       setVideoId(res.video_id)
     } catch (e) {
@@ -176,14 +211,14 @@ export default function Create() {
             <select value={personaId || ''} onChange={e => {
               const id = e.target.value ? Number(e.target.value) : null
               setPersonaId(id)
-              // Auto-apply persona's visual style
               if (id) {
                 const p = personas.find(p => p.persona_id === id)
                 if (p?.lora_style) setVisualStyle(p.lora_style)
+                if (p?.elevenlabs_voice_id) setVoiceId(p.elevenlabs_voice_id)
               }
             }}>
               <option value="">No persona</option>
-              {personas.map(p => <option key={p.persona_id} value={p.persona_id}>{p.name} · {p.lora_style}</option>)}
+              {personas.map(p => <option key={p.persona_id} value={p.persona_id}>{p.name} · {p.niche}</option>)}
             </select>
             {personaId && (() => {
               const p = personas.find(p => p.persona_id === personaId)
@@ -192,6 +227,7 @@ export default function Create() {
                   {p.ref_image_urls?.length > 0
                     ? `✓ ${p.ref_image_urls.length} reference image${p.ref_image_urls.length > 1 ? 's' : ''} — face & body will stay consistent`
                     : '⚠ No reference images — add photos to this persona for consistent face & body'}
+                  {p.elevenlabs_voice_id && <span style={{ marginLeft:8 }}>· 🎙 Voice ready</span>}
                 </div>
               ) : null
             })()}
@@ -209,27 +245,35 @@ export default function Create() {
       {/* ── Step 1: Script ──────────────────────────────────────────── */}
       {step === 1 && (
         <div className="create-panel card">
-          <h2 className="create-ttl">Generate or write your script</h2>
+          <h2 className="create-ttl">{isTalkingHead ? 'Upload your skill sheet' : 'Generate or write your script'}</h2>
 
           <div className="form-group">
             <label>Video title</label>
             <input value={title} onChange={e => setTitle(e.target.value)} placeholder={`${niche} — your title`} />
           </div>
 
-          <div className="form-group">
-            <label>Number of scenes</label>
-            <div style={{ display:'flex', gap:8 }}>
-              {[2,3,4,5,6].map(n => (
-                <button key={n} className={['filter-chip', scenes === n && 'active'].filter(Boolean).join(' ')} onClick={() => setScenes(n)}>
-                  {n}
-                </button>
-              ))}
+          {!isTalkingHead && (
+            <div className="form-group">
+              <label>Number of scenes</label>
+              <div style={{ display:'flex', gap:8 }}>
+                {[2,3,4,5,6].map(n => (
+                  <button key={n} className={['filter-chip', scenes === n && 'active'].filter(Boolean).join(' ')} onClick={() => setScenes(n)}>
+                    {n}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* ── Skill sheet picker ─────────────────────────────────── */}
           <div className="form-group">
-            <label>Skill sheet <span style={{ fontWeight:400, color:'var(--fg-muted)' }}>(optional — defines your character & scene structure)</span></label>
+            <label>
+              Skill sheet
+              {isTalkingHead
+                ? <span style={{ fontWeight:400, color:'var(--fg-muted)' }}> — defines your persona's voice, structure & topics</span>
+                : <span style={{ fontWeight:400, color:'var(--fg-muted)' }}> (optional — defines your character & scene structure)</span>
+              }
+            </label>
 
             {skillSheets.length > 0 && (
               <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
@@ -272,11 +316,6 @@ export default function Create() {
                                       background:'var(--bg-hover)', padding:12, borderRadius:6 }}>
                           {s.content}
                         </pre>
-                        {s.character_line && (
-                          <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:8 }}>
-                            🎯 LoRA prompt prefix: <code style={{ background:'var(--bg-hover)', padding:'1px 5px', borderRadius:4 }}>{s.character_line}</code>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -306,14 +345,14 @@ export default function Create() {
               </label>
               {skillSheet && !selectedSheetId && (
                 <span style={{ fontSize:12, color:'var(--fg-muted)' }}>
-                  ✓ Custom skill sheet loaded ({skillSheet.length} chars)
+                  ✓ Skill sheet loaded ({skillSheet.length} chars)
                   <button onClick={() => setSkillSheet('')} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--fg-muted)', marginLeft:6 }}>✕</button>
                 </span>
               )}
             </div>
             <details style={{ marginTop:8 }}>
               <summary style={{ fontSize:12, color:'var(--fg-muted)', cursor:'pointer' }}>
-                Or paste a custom skill sheet
+                Or paste skill sheet content
               </summary>
               <textarea
                 rows={5}
@@ -329,30 +368,180 @@ export default function Create() {
 
           <div className="create-footer">
             <button className="btn btn-ghost" onClick={() => setStep(0)}>← Back</button>
-            <button className="btn btn-primary" disabled={generating} onClick={handleGenerateScript}>
-              {generating ? <><span className="spinner" style={{width:16,height:16}} /> Generating…</> : 'Generate script →'}
+            <button
+              className="btn btn-primary"
+              disabled={generating || (isTalkingHead && !skillSheet)}
+              onClick={handleGenerateScript}
+            >
+              {generating
+                ? <><span className="spinner" style={{width:16,height:16}} /> Generating…</>
+                : isTalkingHead ? 'Generate 4 scripts →' : 'Generate script →'
+              }
             </button>
           </div>
         </div>
       )}
 
-      {/* ── Step 2: Settings + script review ───────────────────────── */}
-      {step === 2 && (
+      {/* ── Step 2 (talking head): Choose script ────────────────────── */}
+      {isTalkingHead && step === 2 && (
         <div className="create-panel card">
-          <h2 className="create-ttl">Review script & settings</h2>
+          <h2 className="create-ttl">Choose your script</h2>
+          <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:20 }}>
+            4 options generated — pick the one that fits best. You can edit it after.
+          </p>
 
-          {/* Script scenes */}
-          <div className="form-group">
-            <label>Script ({scriptScenes.length} scenes)</label>
-            <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-              {scriptScenes.map((sc, i) => (
-                <div key={i} className="scene-card card">
-                  <div className="scene-num">Scene {i + 1}</div>
-                  <div className="scene-prompt">{sc.visual_description || sc.prompt || JSON.stringify(sc)}</div>
+          <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+            {scriptOptions.map((s, i) => (
+              <div
+                key={i}
+                className={['card', 'scene-card', chosenScript === i && 'ss-picker-active'].filter(Boolean).join(' ')}
+                style={{ cursor:'pointer', border: chosenScript === i ? '2px solid var(--accent)' : '2px solid transparent' }}
+                onClick={() => setChosenScript(i)}
+              >
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
+                  <div>
+                    <span style={{ fontWeight:700, fontSize:14 }}>Option {i + 1}</span>
+                    {s.title && <span style={{ fontSize:13, color:'var(--fg-muted)', marginLeft:10 }}>{s.title}</span>}
+                    {s.topic && <span style={{ fontSize:12, background:'var(--bg-hover)', padding:'2px 8px', borderRadius:100, marginLeft:8 }}>{s.topic}</span>}
+                  </div>
+                  {chosenScript === i && <span style={{ fontSize:12, background:'var(--accent)', color:'#fff', padding:'2px 10px', borderRadius:100 }}>Selected</span>}
                 </div>
+                <p style={{ fontSize:14, lineHeight:1.7, margin:0, whiteSpace:'pre-wrap' }}>{s.script}</p>
+                {s.word_count && <div style={{ fontSize:11, color:'var(--fg-muted)', marginTop:8 }}>{s.word_count} words</div>}
+              </div>
+            ))}
+          </div>
+
+          {/* Editable script text */}
+          {chosenScript !== null && scriptOptions[chosenScript] && (
+            <div className="form-group" style={{ marginTop:20 }}>
+              <label>Edit script (optional)</label>
+              <textarea
+                rows={6}
+                value={scriptOptions[chosenScript].script}
+                onChange={e => {
+                  const updated = [...scriptOptions]
+                  updated[chosenScript] = { ...updated[chosenScript], script: e.target.value }
+                  setScriptOptions(updated)
+                }}
+                style={{ fontFamily:'inherit', lineHeight:1.7 }}
+              />
+            </div>
+          )}
+
+          {error && <div className="create-error">{error}</div>}
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => setStep(1)}>← Back</button>
+            <button
+              className="btn btn-primary"
+              disabled={chosenScript === null}
+              onClick={() => setStep(3)}
+            >
+              Next: Voiceover →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 3 (talking head): Voiceover ────────────────────────── */}
+      {isTalkingHead && step === 3 && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">Voiceover</h2>
+          <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:20 }}>
+            Choose a voice for the script. Personas with a saved voice are pre-selected.
+          </p>
+
+          {/* Script preview */}
+          <div className="form-group">
+            <label>Script</label>
+            <div style={{ background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'12px 16px', fontSize:14, lineHeight:1.7, whiteSpace:'pre-wrap' }}>
+              {scriptOptions[chosenScript]?.script}
+            </div>
+          </div>
+
+          {/* Voice picker */}
+          <div className="form-group">
+            <label>ElevenLabs voice</label>
+            {(() => {
+              const persona = personas.find(p => p.persona_id === personaId)
+              return persona?.elevenlabs_voice_id ? (
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:8 }}>
+                  🎙 Persona voice pre-selected — you can change it below
+                </div>
+              ) : null
+            })()}
+            <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+              {voices.map(v => (
+                <button
+                  key={v.voice_id}
+                  className={['card', voiceId === v.voice_id && 'ss-picker-active'].filter(Boolean).join(' ')}
+                  style={{
+                    display:'flex', alignItems:'center', gap:12, padding:'10px 14px',
+                    background:'none', border: voiceId === v.voice_id ? '2px solid var(--accent)' : '2px solid transparent',
+                    cursor:'pointer', textAlign:'left', borderRadius:'var(--radius-sm)'
+                  }}
+                  onClick={() => setVoiceId(v.voice_id)}
+                >
+                  <span style={{ fontSize:18 }}>{v.gender === 'Female' ? '👩' : '👨'}</span>
+                  <div style={{ flex:1 }}>
+                    <div style={{ fontWeight:600, fontSize:14 }}>{v.name}</div>
+                    <div style={{ fontSize:12, color:'var(--fg-muted)' }}>{v.accent} · {v.description}</div>
+                  </div>
+                  {voiceId === v.voice_id && <span style={{ fontSize:11, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100 }}>Selected</span>}
+                </button>
               ))}
             </div>
           </div>
+
+          {error && <div className="create-error">{error}</div>}
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => setStep(2)}>← Back</button>
+            <button
+              className="btn btn-primary"
+              onClick={() => setStep(4)}
+            >
+              Next: Settings →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 2 (cinematic) or Step 4 (talking head): Settings + review ── */}
+      {step === settingsStep && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">
+            {isTalkingHead ? 'Settings' : 'Review script & settings'}
+          </h2>
+
+          {/* Script scenes — cinematic only */}
+          {!isTalkingHead && (
+            <div className="form-group">
+              <label>Script ({scriptScenes.length} scenes)</label>
+              <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+                {scriptScenes.map((sc, i) => (
+                  <div key={i} className="scene-card card">
+                    <div className="scene-num">Scene {i + 1}</div>
+                    <div className="scene-prompt">{sc.visual_description || sc.visual_prompt || sc.prompt || JSON.stringify(sc)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Script summary — talking head */}
+          {isTalkingHead && chosenScript !== null && scriptOptions[chosenScript] && (
+            <div className="form-group">
+              <label>Script</label>
+              <div style={{ background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'12px 16px', fontSize:14, lineHeight:1.7, whiteSpace:'pre-wrap' }}>
+                {scriptOptions[chosenScript].script}
+              </div>
+              {voiceId && (
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:6 }}>
+                  🎙 Voice: {voices.find(v => v.voice_id === voiceId)?.name || voiceId}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Model */}
           <div className="form-group">
@@ -397,7 +586,7 @@ export default function Create() {
           {error && <div className="create-error">{error}</div>}
 
           <div className="create-footer">
-            <button className="btn btn-ghost" onClick={() => setStep(1)}>← Back</button>
+            <button className="btn btn-ghost" onClick={() => setStep(settingsStep - 1)}>← Back</button>
             <button
               className="btn btn-primary"
               disabled={generating || (estimate && user?.credits < estimate.credits)}
@@ -409,8 +598,8 @@ export default function Create() {
         </div>
       )}
 
-      {/* ── Step 3: Generating ──────────────────────────────────────── */}
-      {step === 3 && (
+      {/* ── Step 3 (cinematic) or Step 5 (talking head): Generating ── */}
+      {step === generatingStep && (
         <div className="create-panel card" style={{ textAlign:'center', padding:'60px 40px' }}>
           {(!videoStatus || videoStatus.status === 'pending' || videoStatus.status === 'generating') && (
             <>
@@ -464,7 +653,7 @@ export default function Create() {
               <h2 className="create-ttl">Generation failed</h2>
               <div style={{ color:'#DC2626', fontSize:14, marginBottom:24 }}>{videoStatus.error}</div>
               <div style={{ display:'flex', gap:12, justifyContent:'center' }}>
-                <button className="btn btn-ghost" onClick={() => { setStep(2); setVideoId(null); setVideoStatus(null) }}>Try again</button>
+                <button className="btn btn-ghost" onClick={() => { setStep(settingsStep); setVideoId(null); setVideoStatus(null) }}>Try again</button>
                 <button className="btn btn-primary" onClick={() => navigate('/app/videos')}>My videos</button>
               </div>
             </>
@@ -475,7 +664,7 @@ export default function Create() {
               <div style={{ fontSize:48, marginBottom:16 }}>⚠️</div>
               <h2 className="create-ttl">Could not start</h2>
               <div style={{ color:'#DC2626', fontSize:14, marginBottom:24 }}>{error}</div>
-              <button className="btn btn-ghost" onClick={() => { setStep(2); setError('') }}>← Go back</button>
+              <button className="btn btn-ghost" onClick={() => { setStep(settingsStep); setError('') }}>← Go back</button>
             </>
           )}
         </div>

@@ -61,7 +61,22 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
         tmp_path = Path(tf.name)
 
     try:
-        if body.mode == "narrative_comedy":
+        if body.mode == "talking_head":
+            from persona_script_writer import write_persona_scripts
+            scripts = write_persona_scripts(tmp_path, num_options=4)
+            # Save first option as the default; user will pick one later
+            script = Script(
+                user_id=user.id,
+                persona_id=body.persona_id,
+                name=body.name or "Script options",
+                niche=body.niche,
+                mode=body.mode,
+                scenes_json=json.dumps(scripts),
+                skill_sheet=body.skill_sheet,
+            )
+            session.add(script); session.commit(); session.refresh(script)
+            return {"script_id": script.id, "name": script.name, "scripts": scripts, "mode": "talking_head"}
+        elif body.mode == "narrative_comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(tmp_path, situation=body.situation)
         else:
