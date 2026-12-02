@@ -140,12 +140,12 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
         "minimax-h3":        "fal-ai/minimax-video/image-to-video",
         "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
         "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
-        "luma-ray3":         "fal-ai/luma-dream-machine/image-to-video",
+        "luma-ray3":         "fal-ai/luma-dream-machine/ray-2/image-to-video",
         "seedance":          "fal-ai/seedance-1-lite/image-to-video",
         "runway-gen4":       "fal-ai/runway-gen3/image-to-video",
         "wan-3.0":           "fal-ai/wan-i2v",
     }
-    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/image-to-video")
+    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/ray-2/image-to-video")
 
     result = _fal_post(endpoint, {
         "image_url": image_url,
@@ -169,11 +169,11 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
         "minimax-h3":        "fal-ai/minimax-video/image-to-video",
         "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
         "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
-        "luma-ray3":         "fal-ai/luma-dream-machine",
+        "luma-ray3":         "fal-ai/luma-dream-machine/ray-2",
         "seedance":          "fal-ai/seedance-1-lite",
         "veo-3.1-lite":      "fal-ai/veo2",
     }
-    endpoint = model_map.get(model, "fal-ai/luma-dream-machine")
+    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/ray-2")
 
     result = _fal_post(endpoint, {
         "prompt": prompt,
