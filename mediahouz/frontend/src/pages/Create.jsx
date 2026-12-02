@@ -14,7 +14,13 @@ const MODES  = [
 
 // Steps differ by mode
 const CINEMATIC_STEPS   = ['Niche', 'Script', 'Settings', 'Generating']
-const TALKINGHEAD_STEPS = ['Niche', 'Script', 'Choose', 'Voiceover', 'Settings', 'Generating']
+const TALKINGHEAD_STEPS = ['Niche', 'Script', 'Choose', 'Voiceover', 'Shot setup', 'Generating']
+
+const SHOT_TYPES   = ['Close-up', 'Medium shot', 'Wide shot']
+const CAMERA_DIRS  = ['To camera', '3/4 angle', 'Side profile', 'Away from camera']
+const DEFAULT_SHOT = { shot_type: 'Medium shot', camera_dir: 'To camera', note: '' }
+
+function defaultShots(n) { return Array.from({ length: n }, (_, i) => ({ ...DEFAULT_SHOT, index: i })) }
 
 export default function Create() {
   const { user } = useAuth()
@@ -47,6 +53,9 @@ export default function Create() {
   const [playingVoiceId, setPlayingVoiceId] = useState(null)
   const [audioRef]                          = useState({ current: null })
   const [previewError, setPreviewError]     = useState('')
+  const [shotSetup, setShotSetup]           = useState(defaultShots(4))
+  const [wardrobe, setWardrobe]             = useState('')
+  const [background, setBackground]         = useState('')
   const [ttsAudioUrl, setTtsAudioUrl]       = useState(null)  // blob URL of generated voiceover
   const [ttsGenerating, setTtsGenerating]   = useState(false)
   const [ttsAudioEl, setTtsAudioEl]         = useState(null)
@@ -678,44 +687,158 @@ export default function Create() {
         )
       })()}
 
-      {/* ── Step 2 (cinematic) or Step 4 (talking head): Settings + review ── */}
-      {step === settingsStep && (
+      {/* ── Step 4 (talking head): Shot setup ───────────────────────── */}
+      {isTalkingHead && step === settingsStep && (
         <div className="create-panel card">
-          <h2 className="create-ttl">
-            {isTalkingHead ? 'Settings' : 'Review script & settings'}
-          </h2>
+          <h2 className="create-ttl">Shot setup</h2>
+          <p style={{ color:'var(--fg-muted)', fontSize:14, marginBottom:20 }}>
+            Define how each scene looks — shot type, camera angle, wardrobe and setting.
+          </p>
 
-          {/* Script scenes — cinematic only */}
-          {!isTalkingHead && (
-            <div className="form-group">
-              <label>Script ({scriptScenes.length} scenes)</label>
-              <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-                {scriptScenes.map((sc, i) => (
-                  <div key={i} className="scene-card card">
-                    <div className="scene-num">Scene {i + 1}</div>
-                    <div className="scene-prompt">{sc.visual_description || sc.visual_prompt || sc.prompt || JSON.stringify(sc)}</div>
+          {/* Wardrobe + background */}
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:20 }}>
+            <div className="form-group" style={{ margin:0 }}>
+              <label>Wardrobe</label>
+              <input
+                value={wardrobe}
+                onChange={e => setWardrobe(e.target.value)}
+                placeholder="e.g. navy blazer, white shirt, minimal jewellery"
+              />
+            </div>
+            <div className="form-group" style={{ margin:0 }}>
+              <label>Background / setting</label>
+              <input
+                value={background}
+                onChange={e => setBackground(e.target.value)}
+                placeholder="e.g. modern home office, soft natural light"
+              />
+            </div>
+          </div>
+
+          {/* 4 scene shot cards */}
+          <div className="form-group">
+            <label>Scene shots ({shotSetup.length} scenes)</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+              {shotSetup.map((shot, i) => (
+                <div key={i} className="card" style={{ padding:'16px 18px' }}>
+                  <div style={{ fontWeight:700, fontSize:13, marginBottom:12, color:'var(--fg-muted)' }}>
+                    Scene {i + 1}
+                    {scriptOptions[chosenScript] && (
+                      <span style={{ fontWeight:400, marginLeft:8, fontSize:12 }}>
+                        {/* Show first ~60 chars of matching script segment */}
+                        {scriptOptions[chosenScript].script.split(/[.!?]/)[i]?.trim().slice(0, 60)}…
+                      </span>
+                    )}
                   </div>
+
+                  {/* Shot type */}
+                  <div style={{ marginBottom:10 }}>
+                    <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Shot type</div>
+                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                      {SHOT_TYPES.map(t => (
+                        <button
+                          key={t}
+                          className={['filter-chip', shot.shot_type === t && 'active'].filter(Boolean).join(' ')}
+                          onClick={() => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, shot_type: t } : s))}
+                        >{t}</button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Camera direction */}
+                  <div style={{ marginBottom:10 }}>
+                    <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Camera direction</div>
+                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                      {CAMERA_DIRS.map(d => (
+                        <button
+                          key={d}
+                          className={['filter-chip', shot.camera_dir === d && 'active'].filter(Boolean).join(' ')}
+                          onClick={() => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, camera_dir: d } : s))}
+                        >{d}</button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Optional scene note */}
+                  <input
+                    value={shot.note}
+                    onChange={e => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, note: e.target.value } : s))}
+                    placeholder="Optional direction — gesture, expression, movement…"
+                    style={{ fontSize:13 }}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Model + aspect ratio */}
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginTop:4 }}>
+            <div className="form-group" style={{ margin:0 }}>
+              <label>AI model</label>
+              <select value={model} onChange={e => setModel(e.target.value)}>
+                {models.map(m => (
+                  <option key={m.model_id} value={m.model_id}>
+                    {m.name} — ${m.price_per_sec}/sec
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group" style={{ margin:0 }}>
+              <label>Aspect ratio</label>
+              <div style={{ display:'flex', gap:8, marginTop:6 }}>
+                {['9:16', '16:9', '1:1'].map(r => (
+                  <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>{r}</button>
                 ))}
               </div>
             </div>
-          )}
+          </div>
 
-          {/* Script summary — talking head */}
-          {isTalkingHead && chosenScript !== null && scriptOptions[chosenScript] && (
-            <div className="form-group">
-              <label>Script</label>
-              <div style={{ background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'12px 16px', fontSize:14, lineHeight:1.7, whiteSpace:'pre-wrap' }}>
-                {scriptOptions[chosenScript].script}
+          {estimate && (
+            <div className="cost-estimate card" style={{ marginTop:16 }}>
+              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated cost</div>
+              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>{estimate.credits} credits</div>
+              <div style={{ fontSize:13, color:'var(--fg-muted)' }}>
+                ${estimate.total_usd} · {estimate.scenes} scenes × {estimate.seconds_per_scene}s
               </div>
-              {voiceId && (
-                <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:6 }}>
-                  🎙 Voice: {voices.find(v => v.voice_id === voiceId)?.name || voiceId}
+              {user?.credits < estimate.credits && (
+                <div style={{ color:'#DC2626', fontSize:13, marginTop:6 }}>
+                  ⚠ You have {user.credits} credits — not enough.
                 </div>
               )}
             </div>
           )}
 
-          {/* Model */}
+          {error && <div className="create-error">{error}</div>}
+          <div className="create-footer">
+            <button className="btn btn-ghost" onClick={() => setStep(settingsStep - 1)}>← Back</button>
+            <button
+              className="btn btn-primary"
+              disabled={generating || (estimate && user?.credits < estimate.credits)}
+              onClick={handleCreate}
+            >
+              Generate video →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Step 2 (cinematic): Settings + review ───────────────────── */}
+      {!isTalkingHead && step === settingsStep && (
+        <div className="create-panel card">
+          <h2 className="create-ttl">Review script & settings</h2>
+
+          <div className="form-group">
+            <label>Script ({scriptScenes.length} scenes)</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+              {scriptScenes.map((sc, i) => (
+                <div key={i} className="scene-card card">
+                  <div className="scene-num">Scene {i + 1}</div>
+                  <div className="scene-prompt">{sc.visual_description || sc.visual_prompt || sc.prompt || JSON.stringify(sc)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="form-group">
             <label>AI model</label>
             <select value={model} onChange={e => setModel(e.target.value)}>
@@ -727,19 +850,15 @@ export default function Create() {
             </select>
           </div>
 
-          {/* Aspect ratio */}
           <div className="form-group">
             <label>Aspect ratio</label>
             <div style={{ display:'flex', gap:8 }}>
               {['9:16', '16:9', '1:1'].map(r => (
-                <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>
-                  {r}
-                </button>
+                <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>{r}</button>
               ))}
             </div>
           </div>
 
-          {/* Cost estimate */}
           {estimate && (
             <div className="cost-estimate card">
               <div style={{ fontWeight:600, marginBottom:4 }}>Estimated cost</div>
@@ -756,7 +875,6 @@ export default function Create() {
           )}
 
           {error && <div className="create-error">{error}</div>}
-
           <div className="create-footer">
             <button className="btn btn-ghost" onClick={() => setStep(settingsStep - 1)}>← Back</button>
             <button
