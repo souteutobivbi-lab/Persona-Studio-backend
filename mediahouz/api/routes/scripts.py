@@ -19,7 +19,7 @@ from ..auth import User, get_current_user
 
 router = APIRouter(prefix="/api/scripts", tags=["scripts"])
 
-PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[3]))
+PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[2] / "pipeline"))
 SKILL_DIR     = Path(os.getenv("SKILL_DIR", PIPELINE_ROOT))
 
 
@@ -54,7 +54,6 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
 
     if str(PIPELINE_ROOT) not in sys.path:
         sys.path.insert(0, str(PIPELINE_ROOT))
-        sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
 
     # Write skill text to a temp file for the script writers
     with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as tf:
