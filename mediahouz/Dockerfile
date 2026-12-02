@@ -30,6 +30,9 @@ RUN pip install --no-cache-dir psycopg2-binary && \
 # Copy API source
 COPY api/ ./api/
 
+# Copy pipeline script writers (skill_script_writer, comedy_script_writer)
+COPY pipeline/ ./pipeline/
+
 # Copy built frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
