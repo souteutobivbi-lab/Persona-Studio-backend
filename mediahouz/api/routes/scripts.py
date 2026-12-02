@@ -24,13 +24,14 @@ SKILL_DIR     = Path(os.getenv("SKILL_DIR", PIPELINE_ROOT))
 
 
 class ScriptCreate(BaseModel):
-    name:        str
-    niche:       str
-    mode:        str = "cinematic"
-    skill_sheet: str = ""
-    location:    str = ""
-    situation:   str = ""
-    persona_id:  Optional[int] = None
+    name:         str = ""
+    niche:        str = ""
+    mode:         str = "cinematic"
+    skill_sheet:  str = ""   # full text content OR filename
+    scenes_count: int = 4
+    location:     str = ""
+    situation:    str = ""
+    persona_id:   Optional[int] = None
 
 
 class ScriptUpdate(BaseModel):
@@ -40,21 +41,35 @@ class ScriptUpdate(BaseModel):
 
 @router.post("/generate")
 def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
-    """Generate a new script from a skill sheet and save it."""
-    sheet_path = SKILL_DIR / body.skill_sheet
-    if not sheet_path.exists():
-        raise HTTPException(400, f"Skill sheet not found: {body.skill_sheet}")
+    """Generate a new script from a skill sheet (text content) and save it."""
+    import tempfile
+
+    skill_text = body.skill_sheet.strip()
+
+    # If it looks like a filename (no newlines, ends with .txt/.md), try loading from disk
+    if skill_text and '\n' not in skill_text and skill_text.endswith(('.txt', '.md')):
+        sheet_path = SKILL_DIR / skill_text
+        if sheet_path.exists():
+            skill_text = sheet_path.read_text()
 
     if str(PIPELINE_ROOT) not in sys.path:
         sys.path.insert(0, str(PIPELINE_ROOT))
         sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
 
-    if body.mode == "narrative_comedy":
-        from comedy_script_writer import write_comedy_script
-        scenes = write_comedy_script(sheet_path, situation=body.situation)
-    else:
-        from skill_script_writer import write_skill_script
-        scenes = write_skill_script(sheet_path, location=body.location)
+    # Write skill text to a temp file for the script writers
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as tf:
+        tf.write(skill_text)
+        tmp_path = Path(tf.name)
+
+    try:
+        if body.mode == "narrative_comedy":
+            from comedy_script_writer import write_comedy_script
+            scenes = write_comedy_script(tmp_path, situation=body.situation)
+        else:
+            from skill_script_writer import write_skill_script
+            scenes = write_skill_script(tmp_path, location=body.location)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     script = Script(
         user_id=user.id,
