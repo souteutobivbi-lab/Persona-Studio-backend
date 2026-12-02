@@ -71,15 +71,6 @@ export default function Create() {
     listSkillSheets().then(setSkillSheets)
   }, [])
 
-  // Auto-set niche + visual style when persona is selected
-  useEffect(() => {
-    if (!personaId || !personas.length) return
-    const p = personas.find(p => p.persona_id === personaId)
-    if (!p) return
-    if (p.niche) setNiche(p.niche)
-    if (p.lora_style) setVisualStyle(p.lora_style)
-  }, [personaId, personas])
-
   useEffect(() => {
     if (!model) return
     estimateCost(model, scenes).then(setEstimate)
@@ -293,7 +284,34 @@ export default function Create() {
               </div>
             )}
 
-            <details style={{ marginTop:4 }}>
+            <div style={{ marginTop:8, display:'flex', gap:10, alignItems:'center', flexWrap:'wrap' }}>
+              <label className="btn btn-ghost" style={{ cursor:'pointer', fontSize:13, padding:'6px 14px' }}>
+                📄 Upload skill sheet (.txt)
+                <input
+                  type="file"
+                  accept=".txt,.md"
+                  hidden
+                  onChange={e => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    const reader = new FileReader()
+                    reader.onload = ev => {
+                      setSkillSheet(ev.target.result)
+                      setSelectedSheetId(null)
+                      setSelectedCharLine('')
+                    }
+                    reader.readAsText(file)
+                  }}
+                />
+              </label>
+              {skillSheet && !selectedSheetId && (
+                <span style={{ fontSize:12, color:'var(--fg-muted)' }}>
+                  ✓ Custom skill sheet loaded ({skillSheet.length} chars)
+                  <button onClick={() => setSkillSheet('')} style={{ background:'none', border:'none', cursor:'pointer', color:'var(--fg-muted)', marginLeft:6 }}>✕</button>
+                </span>
+              )}
+            </div>
+            <details style={{ marginTop:8 }}>
               <summary style={{ fontSize:12, color:'var(--fg-muted)', cursor:'pointer' }}>
                 Or paste a custom skill sheet
               </summary>
@@ -465,4 +483,3 @@ export default function Create() {
     </div>
   )
 }
-
