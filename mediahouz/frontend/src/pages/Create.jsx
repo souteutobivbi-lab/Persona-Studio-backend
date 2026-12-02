@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus } from '../api/client'
+import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets } from '../api/client'
 import { useAuth } from '../store/auth'
 import './Page.css'
 import './Create.css'
@@ -25,11 +25,16 @@ export default function Create() {
   const [aspectRatio, setAR]  = useState('9:16')
   const [title, setTitle]     = useState('')
   const [personaId, setPersonaId] = useState(null)
-  const [skillSheet, setSkillSheet] = useState('')
+  const [skillSheet, setSkillSheet] = useState('')          // full text pasted/selected
+  const [selectedSheetId, setSelectedSheetId] = useState(null)
+  const [selectedCharLine, setSelectedCharLine] = useState('')  // character_line for LoRA prompt
+  const [expandedSheet, setExpandedSheet] = useState(null)
+  const [visualStyle, setVisualStyle] = useState('Cinematic Gold')
 
-  const [personas, setPersonas]   = useState([])
-  const [models, setModels]       = useState([])
-  const [estimate, setEstimate]   = useState(null)
+  const [personas, setPersonas]       = useState([])
+  const [skillSheets, setSkillSheets] = useState([])
+  const [models, setModels]           = useState([])
+  const [estimate, setEstimate]       = useState(null)
 
   const [scriptScenes, setScriptScenes] = useState([])
   const [generating, setGenerating]     = useState(false)
@@ -37,7 +42,7 @@ export default function Create() {
   const [videoStatus, setVideoStatus]   = useState(null)
   const [error, setError]               = useState('')
 
-  // Pre-fill from template
+  // Pre-fill from template or ?persona= query param
   useEffect(() => {
     const tpl = location.state?.template
     if (tpl) {
@@ -45,11 +50,16 @@ export default function Create() {
       setSkillSheet(tpl.skill_sheet || '')
       setTitle(tpl.name)
     }
+    // Pre-select persona from URL query param e.g. /app/create?persona=6
+    const params = new URLSearchParams(location.search)
+    const pid = params.get('persona')
+    if (pid) setPersonaId(Number(pid))
   }, [])
 
   useEffect(() => {
     listPersonas().then(setPersonas)
     listModels().then(setModels)
+    listSkillSheets().then(setSkillSheets)
   }, [])
 
   useEffect(() => {
@@ -92,10 +102,11 @@ export default function Create() {
       const res = await createVideo({
         title: title || `${niche} video`,
         niche,
-        mode,
         model,
+        visual_style: visualStyle,
         aspect_ratio: aspectRatio,
         persona_id: personaId || undefined,
+        character_description: selectedCharLine || undefined,
         scenes: scriptScenes,
       })
       setVideoId(res.video_id)
@@ -153,10 +164,28 @@ export default function Create() {
 
           <div className="form-group">
             <label>Persona (optional)</label>
-            <select value={personaId || ''} onChange={e => setPersonaId(e.target.value ? Number(e.target.value) : null)}>
+            <select value={personaId || ''} onChange={e => {
+              const id = e.target.value ? Number(e.target.value) : null
+              setPersonaId(id)
+              // Auto-apply persona's visual style
+              if (id) {
+                const p = personas.find(p => p.persona_id === id)
+                if (p?.lora_style) setVisualStyle(p.lora_style)
+              }
+            }}>
               <option value="">No persona</option>
-              {personas.map(p => <option key={p.persona_id} value={p.persona_id}>{p.name} ({p.niche})</option>)}
+              {personas.map(p => <option key={p.persona_id} value={p.persona_id}>{p.name} · {p.lora_style}</option>)}
             </select>
+            {personaId && (() => {
+              const p = personas.find(p => p.persona_id === personaId)
+              return p ? (
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:4 }}>
+                  {p.ref_image_urls?.length > 0
+                    ? `✓ ${p.ref_image_urls.length} reference image${p.ref_image_urls.length > 1 ? 's' : ''} — face & body will stay consistent`
+                    : '⚠ No reference images — add photos to this persona for consistent face & body'}
+                </div>
+              ) : null
+            })()}
           </div>
 
           <div className="create-footer">
@@ -189,14 +218,75 @@ export default function Create() {
             </div>
           </div>
 
+          {/* ── Skill sheet picker ─────────────────────────────────── */}
           <div className="form-group">
-            <label>Skill sheet context (optional)</label>
-            <textarea
-              rows={5}
-              value={skillSheet}
-              onChange={e => setSkillSheet(e.target.value)}
-              placeholder="Paste your skill sheet or leave blank to auto-generate from the niche…"
-            />
+            <label>Skill sheet <span style={{ fontWeight:400, color:'var(--fg-muted)' }}>(optional — defines your character & scene structure)</span></label>
+
+            {skillSheets.length > 0 && (
+              <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
+                {skillSheets.map(s => (
+                  <div
+                    key={s.id}
+                    className={['card', 'ss-picker-card', selectedSheetId === s.id && 'ss-picker-active'].filter(Boolean).join(' ')}
+                    style={{ padding:0, overflow:'hidden' }}
+                  >
+                    <button
+                      style={{ width:'100%', display:'flex', alignItems:'center', gap:12, padding:'12px 16px',
+                               background:'none', border:'none', cursor:'pointer', color:'var(--fg)', textAlign:'left' }}
+                      onClick={() => {
+                        const isSelected = selectedSheetId === s.id
+                        setSelectedSheetId(isSelected ? null : s.id)
+                        setExpandedSheet(expandedSheet === s.id ? null : s.id)
+                        if (!isSelected) {
+                          setSkillSheet(s.content)
+                          setSelectedCharLine(s.character_line || '')
+                        } else {
+                          setSkillSheet('')
+                          setSelectedCharLine('')
+                        }
+                      }}
+                    >
+                      <span style={{ fontSize:20 }}>{s.emoji}</span>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ fontWeight:600, fontSize:14 }}>{s.name}</div>
+                        <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:2 }}>{s.niche}</div>
+                      </div>
+                      {selectedSheetId === s.id
+                        ? <span style={{ fontSize:12, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100 }}>Selected</span>
+                        : <span style={{ fontSize:11, color:'var(--fg-muted)' }}>▼ preview</span>
+                      }
+                    </button>
+                    {expandedSheet === s.id && (
+                      <div style={{ borderTop:'1px solid var(--border)', padding:'12px 16px' }}>
+                        <pre style={{ fontFamily:'monospace', fontSize:12, lineHeight:1.6, whiteSpace:'pre-wrap',
+                                      wordBreak:'break-word', margin:0, maxHeight:220, overflowY:'auto',
+                                      background:'var(--bg-hover)', padding:12, borderRadius:6 }}>
+                          {s.content}
+                        </pre>
+                        {s.character_line && (
+                          <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:8 }}>
+                            🎯 LoRA prompt prefix: <code style={{ background:'var(--bg-hover)', padding:'1px 5px', borderRadius:4 }}>{s.character_line}</code>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <details style={{ marginTop:4 }}>
+              <summary style={{ fontSize:12, color:'var(--fg-muted)', cursor:'pointer' }}>
+                Or paste a custom skill sheet
+              </summary>
+              <textarea
+                rows={5}
+                value={selectedSheetId ? '' : skillSheet}
+                onChange={e => { setSkillSheet(e.target.value); setSelectedSheetId(null); setSelectedCharLine('') }}
+                placeholder="Paste your skill sheet content here…"
+                style={{ marginTop:8 }}
+              />
+            </details>
           </div>
 
           {error && <div className="create-error">{error}</div>}

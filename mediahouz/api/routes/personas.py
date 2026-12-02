@@ -160,8 +160,7 @@ async def upload_character_images(
 
     # Store reference image URLs — used alongside the persona's LoRA weights
     # for consistent face+body generation via Replicate Flux Dev LoRA.
-    existing = p.ref_image_urls or []
-    p.ref_image_urls = existing + urls
+    p.ref_image_urls = json.dumps(urls)
     p.character_sheet_status = "ready"
     session.add(p); session.commit()
 
@@ -180,7 +179,7 @@ def character_sheet_status(pid: int, user: User = Depends(get_current_user), ses
     return {
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
-        "ref_image_urls": p.ref_image_urls or [],
+        "ref_image_urls": json.loads(p.ref_image_urls or "[]"),
     }
 
 
@@ -190,6 +189,7 @@ def list_personas(user: User = Depends(get_current_user), session: Session = Dep
     return [_fmt(p) for p in ps]
 
 
+# NOTE: /voices must be declared BEFORE /{pid} so FastAPI doesn't try to cast "voices" as an int.
 @router.get("/voices")
 def list_voices():
     """Return available ElevenLabs voices. Live fetch if API key is set, else curated fallback."""
@@ -264,7 +264,7 @@ def _fmt(p: Persona) -> dict:
         "signature_situations": json.loads(p.signature_situations or "[]"),
         "recurring_prop":      p.recurring_prop,
         "avatar_color":        p.avatar_color,
-        "ref_image_urls":      p.ref_image_urls or [],
+        "ref_image_urls":      json.loads(p.ref_image_urls or "[]"),
         "character_sheet_job_id": p.character_sheet_job_id,
         "character_sheet_status": p.character_sheet_status,
         "created_at":          p.created_at,
@@ -272,7 +272,6 @@ def _fmt(p: Persona) -> dict:
 
 
 # ── Voices ────────────────────────────────────────────────────────────────────
-
 
 # ── LoRA training ─────────────────────────────────────────────────────────────
 
@@ -361,7 +360,7 @@ def start_lora_training(
     if not p or p.user_id != user.id:
         raise HTTPException(404, "Persona not found")
 
-    ref_urls = p.ref_image_urls or []
+    ref_urls = json.loads(p.ref_image_urls or "[]")
     if len(ref_urls) < 2:
         raise HTTPException(400, "Upload at least 2 reference images before training")
     if not REPLICATE_API_TOKEN:
@@ -407,14 +406,29 @@ def lora_training_status(
     }
 
 
+# ── Ref-image proxy ───────────────────────────────────────────────────────────
+# R2 objects are private — the browser cannot load them directly.
+# This endpoint fetches one image from R2 using server-side credentials
+# and streams it back to the authenticated caller.
+
 @router.get("/{pid}/ref-image")
-def proxy_ref_image(pid: int, db: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
+def proxy_ref_image(
+    pid: int,
+    idx: int = 0,
+    db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
     from fastapi.responses import Response as FastAPIResponse
     p = db.exec(select(Persona).where(Persona.id == pid, Persona.user_id == current_user.id)).first()
-    if not p or not (p.ref_image_urls or []):
-        raise HTTPException(status_code=404, detail="No image")
-    raw = p.ref_image_urls[0]
-    key = raw.split(f"{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/")[-1]
+    if not p:
+        raise HTTPException(status_code=404, detail="Persona not found")
+    urls = json.loads(p.ref_image_urls or "[]")
+    if not urls or idx >= len(urls):
+        raise HTTPException(status_code=404, detail="No image at that index")
+    raw = urls[idx]
+    # Extract the R2 object key from the full URL
+    sep = f"{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/"
+    key = raw.split(sep)[-1] if sep in raw else raw.lstrip("/")
     obj = _r2_client().get_object(Bucket=R2_BUCKET_NAME, Key=key)
-    return FastAPIResponse(content=obj["Body"].read(), media_type=obj.get("ContentType","image/jpeg"))
-
+    content_type = obj.get("ContentType", "image/jpeg")
+    return FastAPIResponse(content=obj["Body"].read(), media_type=content_type)
