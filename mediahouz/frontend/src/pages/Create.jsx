@@ -840,16 +840,11 @@ export default function Create() {
 
           {estimate && (
             <div className="cost-estimate card" style={{ marginTop:16 }}>
-              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated cost</div>
-              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>{estimate.credits} credits</div>
+              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated fal.ai cost</div>
+              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>${estimate.total_usd}</div>
               <div style={{ fontSize:13, color:'var(--fg-muted)' }}>
-                ${estimate.total_usd} · {estimate.scenes} scenes × {estimate.seconds_per_scene}s
+                {estimate.scenes} scenes × {estimate.seconds_per_scene}s — billed from your fal.ai balance
               </div>
-              {user?.credits < estimate.credits && (
-                <div style={{ color:'#DC2626', fontSize:13, marginTop:6 }}>
-                  ⚠ You have {user.credits} credits — not enough.
-                </div>
-              )}
             </div>
           )}
 
@@ -858,10 +853,10 @@ export default function Create() {
             <button className="btn btn-ghost" onClick={() => setStep(settingsStep - 1)}>← Back</button>
             <button
               className="btn btn-primary"
-              disabled={generating || (estimate && user?.credits < estimate.credits)}
+              disabled={generating}
               onClick={handleCreate}
             >
-              Generate video →
+              {generating ? 'Starting…' : 'Generate video →'}
             </button>
           </div>
         </div>
@@ -906,16 +901,11 @@ export default function Create() {
 
           {estimate && (
             <div className="cost-estimate card">
-              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated cost</div>
-              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>{estimate.credits} credits</div>
+              <div style={{ fontWeight:600, marginBottom:4 }}>Estimated fal.ai cost</div>
+              <div style={{ fontSize:24, fontWeight:800, color:'var(--accent)' }}>${estimate.total_usd}</div>
               <div style={{ fontSize:13, color:'var(--fg-muted)' }}>
-                ${estimate.total_usd} · {estimate.scenes} scenes × {estimate.seconds_per_scene}s
+                {estimate.scenes} scenes × {estimate.seconds_per_scene}s — billed from your fal.ai balance
               </div>
-              {user?.credits < estimate.credits && (
-                <div style={{ color:'#DC2626', fontSize:13, marginTop:6 }}>
-                  ⚠ You have {user.credits} credits — not enough for this generation.
-                </div>
-              )}
             </div>
           )}
 
@@ -924,10 +914,10 @@ export default function Create() {
             <button className="btn btn-ghost" onClick={() => setStep(settingsStep - 1)}>← Back</button>
             <button
               className="btn btn-primary"
-              disabled={generating || (estimate && user?.credits < estimate.credits)}
+              disabled={generating}
               onClick={handleCreate}
             >
-              Generate video →
+              {generating ? 'Starting…' : 'Generate video →'}
             </button>
           </div>
         </div>

@@ -474,12 +474,8 @@ def start_generation(
             scenes.append({**scenes[-1], "visual_description": "", "voiceover_text": ""})
         scenes = scenes[:4]
 
-    # ── Credit check ──────────────────────────────────────────────────────────
-    cost = _credit_cost(body.model, len(scenes))
-    if user.credits < cost:
-        raise HTTPException(402, f"Not enough credits. Need {cost}, have {user.credits}.")
-    user.credits -= cost
-    session.add(user); session.commit()
+    # ── Cost is billed directly by fal.ai — no internal credit deduction ────
+    cost = _credit_cost(body.model, len(scenes))   # kept for display / record only
 
     # ── Create video record ───────────────────────────────────────────────────
     video = Video(
