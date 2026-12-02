@@ -86,46 +86,43 @@ FAL_KEY = os.getenv("FAL_KEY", "")
 # ── Replicate helpers ─────────────────────────────────────────────────────────
 REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
 
-FLUX_LORA_BASE = "black-forest-labs/flux-dev-lora"
-
-
 def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio: str) -> str:
     """
-    Generate a scene image using Replicate Flux Dev LoRA.
+    Generate a scene image via fal.ai Flux Dev LoRA.
     The LoRA weights lock the character's face+body permanently — trained once
     at persona creation, used every scene of every video.
 
     Returns a URL to the generated image.
     """
-    import replicate, time
+    import fal_client
 
-    prediction = replicate.predictions.create(
-        model=FLUX_LORA_BASE,
+    # Map aspect ratio string to fal image_size
+    size_map = {
+        "9:16": "portrait_16_9",
+        "16:9": "landscape_16_9",
+        "1:1":  "square",
+    }
+    image_size = size_map.get(aspect_ratio, "portrait_16_9")
+
+    result = fal_client.subscribe(
+        "fal-ai/flux-lora",
         input={
             "prompt": prompt,
-            "lora_weights": lora_weights_url,
-            "lora_scale": 0.8,
-            "aspect_ratio": aspect_ratio,
-            "num_outputs": 1,
+            "loras": [{"path": lora_weights_url, "scale": 0.85}],
+            "image_size": image_size,
             "num_inference_steps": 28,
             "guidance_scale": 3.5,
-            "output_format": "webp",
-            "output_quality": 90,
-            "go_fast": True,
+            "num_images": 1,
+            "output_format": "jpeg",
+            "enable_safety_checker": False,
         },
+        timeout=180,
     )
 
-    # Poll until done
-    while prediction.status not in ("succeeded", "failed", "canceled"):
-        time.sleep(8)
-        prediction.reload()
-
-    if prediction.status != "succeeded":
-        raise RuntimeError(f"Replicate Flux LoRA failed: {prediction.status} — {prediction.error}")
-
-    output = prediction.output
-    url = str(output[0]) if isinstance(output, list) else str(output)
-    return url
+    images = result.get("images") or []
+    if not images:
+        raise RuntimeError(f"fal flux-lora returned no images. Result: {result}")
+    return images[0]["url"] if isinstance(images[0], dict) else str(images[0])
 
 
 def _fal_post(endpoint: str, payload: dict, timeout: int = 300) -> dict:
@@ -199,7 +196,7 @@ def _download_url(url: str, dest: Path):
 
 
 # ── ElevenLabs voiceover ──────────────────────────────────────────────────────
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_KEY", os.getenv("ELEVENLABS_API_KEY", ""))
 DEFAULT_VOICE_ID   = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")  # Rachel
 
 
@@ -288,11 +285,19 @@ def _run_generation(
             visual_desc = scene.get("visual_description") or scene.get("prompt") or ""
             voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
             wardrobe    = scene.get("wardrobe", "")
+            background  = scene.get("background", "")
+            shot_type   = scene.get("shot_type", "")
+            camera_dir  = scene.get("camera_dir", "")
+            scene_note  = scene.get("scene_note", "")
 
             # Build the full visual prompt for this scene
-            char_prefix = f"{character_description}, " if character_description else ""
-            outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
-            full_prompt = f"{char_prefix}{outfit_note}{visual_desc}, {style_sfx}"
+            char_prefix  = f"{character_description}, " if character_description else ""
+            outfit_note  = f"wearing {wardrobe}, " if wardrobe else ""
+            bg_note      = f"background: {background}, " if background else ""
+            shot_note    = f"{shot_type}, " if shot_type else ""
+            cam_note     = f"{camera_dir}, " if camera_dir else ""
+            extra_note   = f"{scene_note}, " if scene_note else ""
+            full_prompt  = f"{shot_note}{cam_note}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             # ── Step A: Generate scene image via Replicate Flux LoRA ─────
             # LoRA weights are trained once at persona creation — face+body
@@ -374,6 +379,13 @@ class GenerateRequest(BaseModel):
     location:             Optional[str] = None
     situation:            Optional[str] = None
     scenes:               Optional[list] = None   # pre-generated scenes from frontend
+    # Talking-head shot direction
+    shot_setup:           Optional[list] = None   # [{index, shot_type, camera_dir, note}, …]
+    wardrobe:             Optional[str]  = None   # outfit description
+    background:           Optional[str]  = None   # setting description
+    script_text:          Optional[str]  = None   # full chosen script (talking head)
+    voice_id:             Optional[str]  = None   # ElevenLabs voice override
+    mode:                 Optional[str]  = None
 
 
 @router.post("")
@@ -436,6 +448,31 @@ def start_generation(
     # when the user explicitly picked a sheet in the Create flow.
     if body.character_description:
         character_description = body.character_description
+
+    # Voice override from frontend (user picked in Voiceover step)
+    if body.voice_id:
+        voice_id = body.voice_id
+
+    # For talking-head mode: build scenes from script_text + shot_setup
+    if body.mode == "talking_head" and body.script_text and not scenes:
+        sentences = [s.strip() for s in __import__("re").split(r"(?<=[.!?])\s+", body.script_text) if s.strip()]
+        shot_setup = body.shot_setup or []
+        for i, sentence in enumerate(sentences):
+            shot = shot_setup[i] if i < len(shot_setup) else {}
+            scenes.append({
+                "visual_description": sentence,
+                "voiceover_text":     sentence,
+                "duration":           5,
+                "shot_type":          shot.get("shot_type", "Medium shot"),
+                "camera_dir":         shot.get("camera_dir", "To camera"),
+                "scene_note":         shot.get("note", ""),
+                "wardrobe":           body.wardrobe or "",
+                "background":         body.background or "",
+            })
+        # Pad to 4 scenes if fewer sentences
+        while len(scenes) < 4:
+            scenes.append({**scenes[-1], "visual_description": "", "voiceover_text": ""})
+        scenes = scenes[:4]
 
     # ── Credit check ──────────────────────────────────────────────────────────
     cost = _credit_cost(body.model, len(scenes))

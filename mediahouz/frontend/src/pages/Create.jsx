@@ -188,6 +188,10 @@ export default function Create() {
         voice_id: voiceId || undefined,
         voice_audio_url: voiceAudioUrl || undefined,
         mode,
+        // Talking-head shot direction
+        shot_setup: isTalkingHead ? shotSetup : undefined,
+        wardrobe:   isTalkingHead ? (wardrobe || undefined) : undefined,
+        background: isTalkingHead ? (background || undefined) : undefined,
       })
       setVideoId(res.video_id)
     } catch (e) {
