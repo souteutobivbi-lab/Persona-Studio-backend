@@ -297,6 +297,32 @@ def voice_sample(voice_id: str):
                     headers={"Cache-Control": "public, max-age=3600"})
 
 
+@router.post("/voices/tts")
+async def text_to_speech(body: dict, user: User = Depends(get_current_user)):
+    """Convert script text to speech using a chosen ElevenLabs voice. Returns audio/mpeg."""
+    from fastapi.responses import Response
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(400, "ElevenLabs API key not configured")
+    voice_id = body.get("voice_id", "")
+    text     = body.get("text", "").strip()
+    if not voice_id or not text:
+        raise HTTPException(422, "voice_id and text are required")
+    resp = httpx.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+        headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+        json={
+            "text": text,
+            "model_id": "eleven_turbo_v2",
+            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+        },
+        timeout=60,
+    )
+    if resp.status_code != 200:
+        raise HTTPException(resp.status_code, f"ElevenLabs TTS error: {resp.text[:200]}")
+    return Response(content=resp.content, media_type="audio/mpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
 @router.post("/voices/clone")
 async def clone_voice(
     name: str = Form(...),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets, listVoices, cloneVoice } from '../api/client'
+import { listPersonas, listModels, estimateCost, generateScript, createVideo, getVideoStatus, listSkillSheets, listVoices, cloneVoice, generateTTS } from '../api/client'
 import { useAuth } from '../store/auth'
 import './Page.css'
 import './Create.css'
@@ -46,6 +46,10 @@ export default function Create() {
   const [voiceAccentFilter, setVoiceAccentFilter] = useState('All')
   const [playingVoiceId, setPlayingVoiceId] = useState(null)
   const [audioRef]                          = useState({ current: null })
+  const [previewError, setPreviewError]     = useState('')
+  const [ttsAudioUrl, setTtsAudioUrl]       = useState(null)  // blob URL of generated voiceover
+  const [ttsGenerating, setTtsGenerating]   = useState(false)
+  const [ttsAudioEl, setTtsAudioEl]         = useState(null)
   const [cloneName, setCloneName]           = useState('')
   const [cloneDesc, setCloneDesc]           = useState('')
   const [cloneFiles, setCloneFiles]         = useState([])
@@ -465,16 +469,33 @@ export default function Create() {
           return matchSearch && matchGender && matchAccent
         })
 
-        function playPreview(v) {
+        async function playPreview(v) {
           if (audioRef.current) { audioRef.current.pause(); audioRef.current = null }
           if (playingVoiceId === v.voice_id) { setPlayingVoiceId(null); return }
-          // Always proxy through backend to avoid CORS on ElevenLabs CDN
-          const url = `/api/personas/voices/${v.voice_id}/sample`
-          const audio = new Audio(url)
-          audioRef.current = audio
-          setPlayingVoiceId(v.voice_id)
-          audio.play().catch(() => setPlayingVoiceId(null))
-          audio.onended = () => { setPlayingVoiceId(null); audioRef.current = null }
+          setPreviewError('')
+          setPlayingVoiceId('loading_' + v.voice_id)
+          try {
+            // Fetch via backend proxy (avoids ElevenLabs CORS)
+            const res = await fetch(`/api/personas/voices/${v.voice_id}/sample`, {
+              headers: { Authorization: `Bearer ${localStorage.getItem('mh_token') || ''}` }
+            })
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}))
+              throw new Error(err.detail || `HTTP ${res.status}`)
+            }
+            const blob = await res.blob()
+            const url = URL.createObjectURL(blob)
+            const audio = new Audio(url)
+            audioRef.current = audio
+            setPlayingVoiceId(v.voice_id)
+            await audio.play()
+            audio.onended = () => { setPlayingVoiceId(null); URL.revokeObjectURL(url); audioRef.current = null }
+          } catch(e) {
+            setPlayingVoiceId(null)
+            setPreviewError(e.message.includes('400') || e.message.includes('configured')
+              ? '⚠ ELEVENLABS_API_KEY not set in Railway — add it to enable voice previews'
+              : `Preview failed: ${e.message}`)
+          }
         }
 
         async function handleClone() {
@@ -531,6 +552,7 @@ export default function Create() {
                 ))}
               </div>
 
+              {previewError && <div style={{ fontSize:13, color:'#DC2626', padding:'8px 12px', background:'#FEF2F2', borderRadius:'var(--radius-sm)', marginBottom:8 }}>{previewError}</div>}
               <div style={{ display:'flex', flexDirection:'column', gap:8, maxHeight:360, overflowY:'auto', paddingRight:4 }}>
                 {filtered.length === 0 && <div style={{ color:'var(--fg-muted)', fontSize:13, padding:'12px 0' }}>No voices match your filters.</div>}
                 {filtered.map(v => (
@@ -542,7 +564,7 @@ export default function Create() {
                       border: voiceId === v.voice_id ? '2px solid var(--accent)' : '2px solid transparent',
                       cursor:'pointer', borderRadius:'var(--radius-sm)', flexShrink:0
                     }}
-                    onClick={() => setVoiceId(v.voice_id)}
+                    onClick={() => { setVoiceId(v.voice_id); setTtsAudioUrl(null); setVoiceAudioUrl(null) }}
                   >
                     <span style={{ fontSize:18 }}>{v.gender === 'Female' ? '👩' : v.gender === 'Male' ? '👨' : '🎙'}</span>
                     <div style={{ flex:1, minWidth:0 }}>
@@ -551,9 +573,12 @@ export default function Create() {
                     </div>
                     <button
                       onClick={e => { e.stopPropagation(); playPreview(v) }}
-                      style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'4px 10px', fontSize:12, cursor:'pointer', color:'var(--fg)', whiteSpace:'nowrap' }}
+                      disabled={playingVoiceId === 'loading_' + v.voice_id}
+                      style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'4px 10px', fontSize:12, cursor:'pointer', color:'var(--fg)', whiteSpace:'nowrap', minWidth:80 }}
                     >
-                      {playingVoiceId === v.voice_id ? '⏹ Stop' : '▶ Preview'}
+                      {playingVoiceId === 'loading_' + v.voice_id ? '⏳ Loading…'
+                        : playingVoiceId === v.voice_id ? '⏹ Stop'
+                        : '▶ Preview'}
                     </button>
                     {voiceId === v.voice_id && <span style={{ fontSize:11, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100, whiteSpace:'nowrap' }}>Selected</span>}
                   </div>
@@ -592,12 +617,62 @@ export default function Create() {
               </div>
             </details>
 
+            {/* Generated voiceover player */}
+            {ttsAudioUrl && (
+              <div style={{ marginTop:16, background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'16px 20px' }}>
+                <div style={{ fontWeight:600, fontSize:14, marginBottom:10 }}>🎙 Your voiceover</div>
+                <audio
+                  key={ttsAudioUrl}
+                  controls
+                  autoPlay
+                  style={{ width:'100%' }}
+                  src={ttsAudioUrl}
+                />
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:8 }}>
+                  Happy with it? Click <strong>Next: Settings →</strong>. Not quite? Pick a different voice and generate again.
+                </div>
+              </div>
+            )}
+
             {error && <div className="create-error">{error}</div>}
+
             <div className="create-footer">
               <button className="btn btn-ghost" onClick={() => setStep(2)}>← Back</button>
-              <button className="btn btn-primary" onClick={() => setStep(4)}>
-                Next: Settings →
-              </button>
+              <div style={{ display:'flex', gap:10 }}>
+                <button
+                  className="btn btn-ghost"
+                  disabled={!voiceId || ttsGenerating}
+                  onClick={async () => {
+                    if (!voiceId) return
+                    setTtsGenerating(true)
+                    setError('')
+                    if (ttsAudioEl) { ttsAudioEl.pause(); setTtsAudioEl(null) }
+                    if (ttsAudioUrl) { URL.revokeObjectURL(ttsAudioUrl); setTtsAudioUrl(null) }
+                    try {
+                      const scriptText = scriptOptions[chosenScript]?.script || ''
+                      const blob = await generateTTS(voiceId, scriptText)
+                      const url = URL.createObjectURL(blob)
+                      setTtsAudioUrl(url)
+                      setVoiceAudioUrl(url)
+                    } catch(e) {
+                      setError(`TTS failed: ${e.message}`)
+                    } finally {
+                      setTtsGenerating(false)
+                    }
+                  }}
+                >
+                  {ttsGenerating
+                    ? <><span className="spinner" style={{width:14,height:14}} /> Generating…</>
+                    : ttsAudioUrl ? '🔄 Regenerate voiceover' : '🎙 Generate voiceover'}
+                </button>
+                <button
+                  className="btn btn-primary"
+                  disabled={!voiceId}
+                  onClick={() => setStep(4)}
+                >
+                  Next: Settings →
+                </button>
+              </div>
             </div>
           </div>
         )

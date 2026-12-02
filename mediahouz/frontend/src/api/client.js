@@ -170,6 +170,20 @@ export async function listVoices() {
   return get('/api/personas/voices')
 }
 
+export async function generateTTS(voiceId, text) {
+  const token = getToken()
+  const res = await fetch(`${BASE}/api/personas/voices/tts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ voice_id: voiceId, text }),
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data?.detail || `HTTP ${res.status}`)
+  }
+  return res.blob()
+}
+
 export async function cloneVoice(name, description, audioFiles) {
   const token = getToken()
   const formData = new FormData()
