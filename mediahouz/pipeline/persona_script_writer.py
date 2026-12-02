@@ -14,7 +14,7 @@ from typing import List, Dict, Any
 from groq import Groq
 
 GROQ_KEY   = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
-GROQ_MODEL = "llama3-70b-8192"
+GROQ_MODEL = "openai/gpt-oss-120b"
 
 SYSTEM_PROMPT = """You are an expert short-form video scriptwriter.
 You will be given a persona skill sheet that defines a character, their voice, their content niche,
