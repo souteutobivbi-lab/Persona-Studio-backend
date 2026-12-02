@@ -192,8 +192,11 @@ def list_personas(user: User = Depends(get_current_user), session: Session = Dep
 # NOTE: /voices must be declared BEFORE /{pid} so FastAPI doesn't try to cast "voices" as an int.
 @router.get("/voices")
 def list_voices():
-    """Return available ElevenLabs voices. Live fetch if API key is set, else curated fallback."""
+    """Return ElevenLabs voices — account voices + shared library, with preview URLs."""
+    result = []
+
     if ELEVENLABS_API_KEY:
+        # 1. Account voices (cloned + subscribed)
         try:
             resp = httpx.get(
                 "https://api.elevenlabs.io/v1/voices",
@@ -201,21 +204,69 @@ def list_voices():
                 timeout=10,
             )
             if resp.status_code == 200:
-                voices = resp.json().get("voices", [])
-                return [
-                    {
+                for v in resp.json().get("voices", []):
+                    result.append({
                         "voice_id":    v["voice_id"],
                         "name":        v["name"],
                         "accent":      v.get("labels", {}).get("accent", ""),
                         "gender":      v.get("labels", {}).get("gender", "").capitalize(),
                         "description": v.get("labels", {}).get("description", ""),
                         "preview_url": v.get("preview_url", ""),
-                    }
-                    for v in voices
-                ]
+                        "category":    v.get("category", "premade"),
+                    })
         except Exception:
             pass
-    return CURATED_VOICES
+
+        # 2. Shared voices library (up to 100, sort by usage)
+        if len(result) < 20:
+            try:
+                shared = httpx.get(
+                    "https://api.elevenlabs.io/v1/shared-voices?page_size=100&sort=usage_character_count_1y",
+                    headers={"xi-api-key": ELEVENLABS_API_KEY},
+                    timeout=10,
+                )
+                if shared.status_code == 200:
+                    seen = {v["voice_id"] for v in result}
+                    for v in shared.json().get("voices", []):
+                        if v["voice_id"] not in seen:
+                            result.append({
+                                "voice_id":    v["voice_id"],
+                                "name":        v["name"],
+                                "accent":      v.get("labels", {}).get("accent", ""),
+                                "gender":      v.get("labels", {}).get("gender", "").capitalize(),
+                                "description": v.get("labels", {}).get("description", ""),
+                                "preview_url": v.get("preview_url", ""),
+                                "category":    "shared",
+                            })
+            except Exception:
+                pass
+
+    # Fallback to curated list if API unavailable
+    if not result:
+        return [
+            {**v, "preview_url": f"/api/personas/voices/{v['voice_id']}/sample"}
+            for v in CURATED_VOICES
+        ]
+
+    return result
+
+
+@router.get("/voices/{voice_id}/sample")
+def voice_sample(voice_id: str):
+    """Stream a short TTS sample for any ElevenLabs voice."""
+    from fastapi.responses import StreamingResponse
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(400, "ElevenLabs API key not configured")
+    sample_text = "Hey, this is what I sound like. I can help bring your script to life."
+    resp = httpx.post(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream",
+        headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+        json={"text": sample_text, "model_id": "eleven_turbo_v2", "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
+        timeout=20,
+    )
+    if resp.status_code != 200:
+        raise HTTPException(resp.status_code, "Could not generate voice sample")
+    return StreamingResponse(iter([resp.content]), media_type="audio/mpeg")
 
 
 @router.post("/voices/clone")

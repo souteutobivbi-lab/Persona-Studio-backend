@@ -466,13 +466,13 @@ export default function Create() {
         })
 
         function playPreview(v) {
-          if (!v.preview_url) return
           if (audioRef.current) { audioRef.current.pause(); audioRef.current = null }
           if (playingVoiceId === v.voice_id) { setPlayingVoiceId(null); return }
-          const audio = new Audio(v.preview_url)
+          const url = v.preview_url || `/api/personas/voices/${v.voice_id}/sample`
+          const audio = new Audio(url)
           audioRef.current = audio
           setPlayingVoiceId(v.voice_id)
-          audio.play()
+          audio.play().catch(() => setPlayingVoiceId(null))
           audio.onended = () => setPlayingVoiceId(null)
         }
 
@@ -548,14 +548,12 @@ export default function Create() {
                       <div style={{ fontWeight:600, fontSize:14 }}>{v.name}{v.category==='cloned'&&<span style={{fontSize:11,background:'var(--accent)',color:'#fff',padding:'1px 6px',borderRadius:100,marginLeft:8}}>Custom</span>}</div>
                       <div style={{ fontSize:12, color:'var(--fg-muted)' }}>{v.accent}{v.description ? ` · ${v.description}` : ''}</div>
                     </div>
-                    {v.preview_url && (
-                      <button
-                        onClick={e => { e.stopPropagation(); playPreview(v) }}
-                        style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'4px 10px', fontSize:12, cursor:'pointer', color:'var(--fg)', whiteSpace:'nowrap' }}
-                      >
-                        {playingVoiceId === v.voice_id ? '⏹ Stop' : '▶ Preview'}
-                      </button>
-                    )}
+                    <button
+                      onClick={e => { e.stopPropagation(); playPreview(v) }}
+                      style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'4px 10px', fontSize:12, cursor:'pointer', color:'var(--fg)', whiteSpace:'nowrap' }}
+                    >
+                      {playingVoiceId === v.voice_id ? '⏹ Stop' : '▶ Preview'}
+                    </button>
                     {voiceId === v.voice_id && <span style={{ fontSize:11, background:'var(--accent)', color:'#fff', padding:'2px 8px', borderRadius:100, whiteSpace:'nowrap' }}>Selected</span>}
                   </div>
                 ))}
