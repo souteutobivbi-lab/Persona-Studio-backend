@@ -106,7 +106,7 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
 
     result = fal_client.subscribe(
         "fal-ai/flux-lora",
-        input={
+        arguments={
             "prompt": prompt,
             "loras": [{"path": lora_weights_url, "scale": 0.85}],
             "image_size": image_size,
@@ -116,7 +116,6 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
             "output_format": "jpeg",
             "enable_safety_checker": False,
         },
-        timeout=180,
     )
 
     images = result.get("images") or []
@@ -128,7 +127,7 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
 def _fal_post(endpoint: str, payload: dict, timeout: int = 300) -> dict:
     """Call a fal.ai endpoint synchronously (queue → poll → result)."""
     import fal_client
-    result = fal_client.subscribe(endpoint, input=payload, timeout=timeout)
+    result = fal_client.subscribe(endpoint, arguments=payload)
     return result
 
 
