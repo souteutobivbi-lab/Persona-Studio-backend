@@ -20,6 +20,19 @@ const SHOT_TYPES   = ['Close-up', 'Medium shot', 'Wide shot']
 const CAMERA_DIRS  = ['To camera', '3/4 angle', 'Side profile', 'Away from camera']
 const DEFAULT_SHOT = { shot_type: 'Medium shot', camera_dir: 'To camera', note: '' }
 
+const WARDROBE_PRESETS = [
+  'All-black power look — fitted blazer, tailored trousers',
+  'Smart casual — neutral linen shirt, clean chinos',
+  'Bold & expressive — statement colour blouse, minimal accessories',
+  'Elevated streetwear — oversized jacket, crisp white tee',
+]
+const BACKGROUND_PRESETS = [
+  'Minimal home studio — soft white walls, warm accent lighting',
+  'Modern co-working space — glass partitions, natural daylight',
+  'Upscale living room — dark furniture, ambient golden light',
+  'Outdoors urban — blurred city background, natural light',
+]
+
 function defaultShots(n) { return Array.from({ length: n }, (_, i) => ({ ...DEFAULT_SHOT, index: i })) }
 
 export default function Create() {
@@ -695,24 +708,52 @@ export default function Create() {
             Define how each scene looks — shot type, camera angle, wardrobe and setting.
           </p>
 
-          {/* Wardrobe + background */}
-          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:20 }}>
-            <div className="form-group" style={{ margin:0 }}>
-              <label>Wardrobe</label>
-              <input
-                value={wardrobe}
-                onChange={e => setWardrobe(e.target.value)}
-                placeholder="e.g. navy blazer, white shirt, minimal jewellery"
-              />
+          {/* Wardrobe presets */}
+          <div className="form-group">
+            <label>Wardrobe</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
+              {WARDROBE_PRESETS.map(w => (
+                <button
+                  key={w}
+                  onClick={() => setWardrobe(wardrobe === w ? '' : w)}
+                  style={{
+                    textAlign:'left', padding:'10px 14px', borderRadius:'var(--radius-sm)',
+                    border: wardrobe === w ? '2px solid var(--accent)' : '1px solid var(--border)',
+                    background: wardrobe === w ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'var(--bg-hover)',
+                    cursor:'pointer', fontSize:13, color:'var(--fg)', lineHeight:1.4,
+                  }}
+                >{w}</button>
+              ))}
             </div>
-            <div className="form-group" style={{ margin:0 }}>
-              <label>Background / setting</label>
-              <input
-                value={background}
-                onChange={e => setBackground(e.target.value)}
-                placeholder="e.g. modern home office, soft natural light"
-              />
+            <input
+              value={WARDROBE_PRESETS.includes(wardrobe) ? '' : wardrobe}
+              onChange={e => setWardrobe(e.target.value)}
+              placeholder="Or describe your own wardrobe…"
+            />
+          </div>
+
+          {/* Background presets */}
+          <div className="form-group">
+            <label>Background / setting</label>
+            <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
+              {BACKGROUND_PRESETS.map(b => (
+                <button
+                  key={b}
+                  onClick={() => setBackground(background === b ? '' : b)}
+                  style={{
+                    textAlign:'left', padding:'10px 14px', borderRadius:'var(--radius-sm)',
+                    border: background === b ? '2px solid var(--accent)' : '1px solid var(--border)',
+                    background: background === b ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'var(--bg-hover)',
+                    cursor:'pointer', fontSize:13, color:'var(--fg)', lineHeight:1.4,
+                  }}
+                >{b}</button>
+              ))}
             </div>
+            <input
+              value={BACKGROUND_PRESETS.includes(background) ? '' : background}
+              onChange={e => setBackground(e.target.value)}
+              placeholder="Or describe your own setting…"
+            />
           </div>
 
           {/* 4 scene shot cards */}
