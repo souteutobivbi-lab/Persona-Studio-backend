@@ -56,11 +56,29 @@ export default function Create() {
     if (pid) setPersonaId(Number(pid))
   }, [])
 
+  // Auto-set niche + visual style when persona is selected
+  useEffect(() => {
+    if (!personaId || !personas.length) return
+    const p = personas.find(p => p.persona_id === personaId)
+    if (!p) return
+    if (p.niche) setNiche(p.niche)
+    if (p.lora_style) setVisualStyle(p.lora_style)
+  }, [personaId, personas])
+
   useEffect(() => {
     listPersonas().then(setPersonas)
     listModels().then(setModels)
     listSkillSheets().then(setSkillSheets)
   }, [])
+
+  // Auto-set niche + visual style when persona is selected
+  useEffect(() => {
+    if (!personaId || !personas.length) return
+    const p = personas.find(p => p.persona_id === personaId)
+    if (!p) return
+    if (p.niche) setNiche(p.niche)
+    if (p.lora_style) setVisualStyle(p.lora_style)
+  }, [personaId, personas])
 
   useEffect(() => {
     if (!model) return
@@ -447,3 +465,4 @@ export default function Create() {
     </div>
   )
 }
+
