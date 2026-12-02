@@ -137,12 +137,15 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     model_map = {
         "kling-v3":          "fal-ai/kling-video/v2.0/master/image-to-video",
         "kling-v2":          "fal-ai/kling-video/v1.6/pro/image-to-video",
-        "minimax-h3":        "minimax/h3-max/image-to-video",
-        "minimax-turbo":     "minimax/h3-max-turbo/image-to-video",
-        "minimax-h3-lite":   "minimax/h3/image-to-video",
+        "minimax-h3":        "fal-ai/minimax-video/image-to-video",
+        "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
+        "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
         "luma-ray3":         "fal-ai/luma-dream-machine/image-to-video",
+        "seedance":          "fal-ai/seedance-1-lite/image-to-video",
+        "runway-gen4":       "fal-ai/runway-gen3/image-to-video",
+        "wan-3.0":           "fal-ai/wan-i2v",
     }
-    endpoint = model_map.get(model, "fal-ai/kling-video/v2.0/master/image-to-video")
+    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/image-to-video")
 
     result = _fal_post(endpoint, {
         "image_url": image_url,
@@ -163,14 +166,14 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
     model_map = {
         "kling-v3":          "fal-ai/kling-video/v2.0/master/text-to-video",
         "kling-v2":          "fal-ai/kling-video/v1.6/pro/text-to-video",
-        "minimax-h3":        "minimax/h3-max/text-to-video",
-        "minimax-turbo":     "minimax/h3-max-turbo/text-to-video",
-        "minimax-h3-lite":   "minimax/h3/text-to-video",
+        "minimax-h3":        "fal-ai/minimax-video/image-to-video",
+        "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
+        "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
         "luma-ray3":         "fal-ai/luma-dream-machine",
         "seedance":          "fal-ai/seedance-1-lite",
         "veo-3.1-lite":      "fal-ai/veo2",
     }
-    endpoint = model_map.get(model, "fal-ai/kling-video/v2.0/master/text-to-video")
+    endpoint = model_map.get(model, "fal-ai/luma-dream-machine")
 
     result = _fal_post(endpoint, {
         "prompt": prompt,

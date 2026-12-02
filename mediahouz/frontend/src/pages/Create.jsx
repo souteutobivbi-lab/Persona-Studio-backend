@@ -43,7 +43,7 @@ export default function Create() {
   const [step, setStep]       = useState(0)
   const [niche, setNiche]     = useState('')
   const [mode, setMode]       = useState('cinematic')
-  const [model, setModel]     = useState('kling-v3')
+  const [model, setModel]     = useState('luma-ray3')
   const [scenes, setScenes]   = useState(4)
   const [aspectRatio, setAR]  = useState('9:16')
   const [title, setTitle]     = useState('')
