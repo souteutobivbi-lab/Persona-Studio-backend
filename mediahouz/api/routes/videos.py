@@ -278,12 +278,35 @@ def _generate_lipsync(image_url: str, audio_url: str) -> str:
     return url
 
 
+def _audio_duration(audio_path: Path) -> float:
+    """Return duration of audio file in seconds using ffprobe."""
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+            capture_output=True, text=True, timeout=10,
+        )
+        return float(result.stdout.strip())
+    except Exception:
+        return 0.0
+
+
 def _merge_av(video_path: Path, audio_path: Path, out_path: Path):
-    """Merge video + audio into one file using ffmpeg."""
-    os.system(
-        f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
-        f'-c:v copy -c:a aac -shortest "{out_path}" -loglevel error'
-    )
+    """Merge video + audio. Audio drives duration — video freezes on last frame if shorter."""
+    audio_dur = _audio_duration(audio_path)
+    if audio_dur > 0:
+        # Freeze last frame to cover full audio (better than looping for talking heads)
+        os.system(
+            f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
+            f'-vf "tpad=stop_mode=clone:stop_duration={audio_dur:.3f}" '
+            f'-c:v libx264 -c:a aac -t {audio_dur:.3f} "{out_path}" -loglevel error'
+        )
+    else:
+        os.system(
+            f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
+            f'-c:v copy -c:a aac -shortest "{out_path}" -loglevel error'
+        )
 
 
 # ── Credit pricing ────────────────────────────────────────────────────────────
@@ -330,6 +353,92 @@ def _run_generation(
     scene_videos = []
 
     try:
+        # ── Talking head: one portrait + full script audio → single video ──────
+        if mode == "talking_head":
+            _update(current_scene=0, progress=20)
+
+            # Use first scene for portrait image and wardrobe/background prompt
+            first = scenes[0] if scenes else {}
+            wardrobe   = first.get("wardrobe", "")
+            background = first.get("background", "")
+            shot_type  = first.get("shot_type", "Medium shot")
+            camera_dir = first.get("camera_dir", "To camera")
+            char_prefix = f"{character_description}, " if character_description else ""
+            outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
+            bg_note     = f"background: {background}, " if background else ""
+            portrait_prompt = f"{shot_type}, {camera_dir}, {char_prefix}{outfit_note}{bg_note}portrait, {style_sfx}"
+
+            # Generate persona portrait image
+            if lora_weights_url:
+                try:
+                    portrait_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
+                except Exception:
+                    portrait_url = None
+            else:
+                portrait_url = None
+
+            _update(current_scene=0, progress=40)
+
+            # Stitch all voiceover_text into one full script audio
+            full_script = " ".join(
+                s.get("voiceover_text") or s.get("narration") or "" for s in scenes
+            ).strip()
+            full_audio_path = out_dir / "full_voiceover.mp3"
+            has_audio = full_script and _generate_voiceover(full_script, voice_id, full_audio_path)
+
+            _update(current_scene=0, progress=55)
+
+            final = out_dir / "final.mp4"
+            if portrait_url and has_audio:
+                audio_public_url = _upload_audio_to_r2(full_audio_path)
+                if audio_public_url:
+                    try:
+                        clip_url = _generate_talking_head(portrait_url, audio_public_url)
+                    except Exception:
+                        try:
+                            clip_url = _generate_lipsync(portrait_url, audio_public_url)
+                        except Exception:
+                            # Last resort: animate portrait + merge audio
+                            clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
+                            _download_url(clip_url, out_dir / "portrait_raw.mp4")
+                            _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
+                            total_secs = int(_audio_duration(full_audio_path))
+                            r2_key = f"videos/video_{video_id}/final.mp4"
+                            try:
+                                public_url = _upload_to_r2(final, r2_key)
+                            except Exception:
+                                public_url = str(final)
+                            _update(status="done", progress=100, output_path=public_url,
+                                    duration_sec=total_secs, finished_at=datetime.utcnow(),
+                                    credits_used=_credit_cost(model, 1, total_secs))
+                            return
+                    _download_url(clip_url, final)
+                else:
+                    # No R2 public URL — animate + merge locally
+                    clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
+                    _download_url(clip_url, out_dir / "portrait_raw.mp4")
+                    _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
+            elif has_audio:
+                # No portrait — T2V + merge audio
+                clip_url = _generate_clip_t2v(portrait_prompt, 5, aspect_ratio, model)
+                _download_url(clip_url, out_dir / "portrait_raw.mp4")
+                _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
+            else:
+                raise RuntimeError("Talking head: no audio generated")
+
+            _update(progress=95)
+            total_secs = int(_audio_duration(full_audio_path)) or 30
+            r2_key = f"videos/video_{video_id}/final.mp4"
+            try:
+                public_url = _upload_to_r2(final, r2_key)
+            except Exception:
+                public_url = str(final)
+            _update(status="done", progress=100, output_path=public_url,
+                    duration_sec=total_secs, finished_at=datetime.utcnow(),
+                    credits_used=_credit_cost(model, 1, total_secs))
+            return
+
+        # ── Standard multi-scene pipeline ─────────────────────────────────────
         for i, scene in enumerate(scenes):
             progress = 10 + int(75 * i / len(scenes))
             _update(current_scene=i, progress=progress)
@@ -343,7 +452,6 @@ def _run_generation(
             camera_dir  = scene.get("camera_dir", "")
             scene_note  = scene.get("scene_note", "")
 
-            # Build the full visual prompt for this scene
             char_prefix  = f"{character_description}, " if character_description else ""
             outfit_note  = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note      = f"background: {background}, " if background else ""
@@ -352,45 +460,20 @@ def _run_generation(
             extra_note   = f"{scene_note}, " if scene_note else ""
             full_prompt  = f"{shot_note}{cam_note}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
-            # ── Step A: Generate scene image via Replicate Flux LoRA ─────
-            # LoRA weights are trained once at persona creation — face+body
-            # stays identical across every scene of every video.
             if lora_weights_url:
                 try:
-                    scene_img_url = _generate_scene_image_lora(
-                        lora_weights_url, full_prompt, aspect_ratio
-                    )
-                except Exception as e:
-                    # Fallback to T2V if LoRA generation fails
+                    scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
+                except Exception:
                     scene_img_url = None
             else:
                 scene_img_url = None
 
-            # ── Step B: Voiceover (early so we can use it for lip sync) ──────
             audio_path  = out_dir / f"scene_{i}_audio.mp3"
             scene_final = out_dir / f"scene_{i}.mp4"
             has_audio   = voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
+            raw_video   = out_dir / f"scene_{i}_raw.mp4"
 
-            # ── Step C: Generate video clip ───────────────────────────────
-            raw_video = out_dir / f"scene_{i}_raw.mp4"
-
-            if mode == "talking_head" and scene_img_url and has_audio:
-                # Upload audio so fal can fetch it via public URL
-                audio_public_url = _upload_audio_to_r2(audio_path)
-                if audio_public_url:
-                    try:
-                        clip_url = _generate_talking_head(scene_img_url, audio_public_url)
-                    except Exception:
-                        try:
-                            clip_url = _generate_lipsync(scene_img_url, audio_public_url)
-                        except Exception:
-                            clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
-                    _download_url(clip_url, raw_video)
-                    scene_videos.append(str(raw_video))  # audio baked in
-                    continue
-                # No public audio URL — fall through to I2V + merge
-                clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
-            elif scene_img_url:
+            if scene_img_url:
                 clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
             else:
                 clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
