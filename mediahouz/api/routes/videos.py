@@ -729,6 +729,8 @@ def _run_generation(
         )
 
     except Exception as exc:
+        import traceback
+        _log(video_id, f"PIPELINE ERROR: {exc}\n{traceback.format_exc()}")
         _update(status="error", error=str(exc), finished_at=datetime.utcnow())
 
 
