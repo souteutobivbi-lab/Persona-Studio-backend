@@ -516,10 +516,12 @@ def _run_generation(
                 s.add(v); s.commit()
 
     _update(status="generating", progress=5)
+    _log(video_id, f"_run_generation called: mode={mode!r} scenes={len(scenes) if scenes else 0} lora_weights_url={bool(lora_weights_url)} voice_id={voice_id!r}")
 
     scene_videos = []
 
     try:
+        _log(video_id, "Entered try block")
         # ── Talking head: one portrait + full script audio → single video ──────
         if mode == "talking_head":
             _update(current_scene=0, progress=20)
