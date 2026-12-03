@@ -590,6 +590,7 @@ def _run_generation(
                             arguments={
                                 "image_url": portrait_stable_url,
                                 "audio_url": audio_public_url,
+                                "resolution": "720p",
                             },
                         )
                         _log(video_id, f"VEED Fabric raw result: {result}")
@@ -606,7 +607,7 @@ def _run_generation(
                             _log(video_id, "Trying Wav2Lip…")
                             result = _fal.subscribe(
                                 "fal-ai/wav2lip",
-                                arguments={"face_url": portrait_stable_url, "audio_url": audio_public_url},
+                                arguments={"face_image_url": portrait_stable_url, "audio_url": audio_public_url},
                             )
                             _log(video_id, f"Wav2Lip raw result: {result}")
                             clip_url = (result.get("video") or {}).get("url") or result.get("url")
