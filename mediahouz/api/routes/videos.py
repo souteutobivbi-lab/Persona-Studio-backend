@@ -149,7 +149,7 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     result = _fal_post(endpoint, {
         "image_url": image_url,
         "prompt": prompt,
-        "duration": str(duration),
+        "duration": f"{duration}s",
         "aspect_ratio": aspect_ratio,
     }, timeout=360)
 
@@ -177,7 +177,7 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
 
     result = _fal_post(endpoint, {
         "prompt": prompt,
-        "duration": str(duration),
+        "duration": f"{duration}s",
         "aspect_ratio": aspect_ratio,
     }, timeout=360)
 
