@@ -922,12 +922,16 @@ export default function Create() {
                 <div className="spinner" style={{ width:48, height:48, borderWidth:4 }} />
               </div>
               <h2 className="create-ttl" style={{ marginTop:24, marginBottom:8 }}>
-                {videoStatus?.status === 'generating' ? 'Generating scenes…' : 'Starting up…'}
+                {videoStatus?.status === 'generating'
+                  ? (videoStatus.total_scenes === 1 ? 'Generating talking head…' : 'Generating scenes…')
+                  : 'Starting up…'}
               </h2>
               {videoStatus?.status === 'generating' && (
                 <>
                   <div style={{ color:'var(--fg-muted)', marginBottom:16 }}>
-                    Scene {videoStatus.current_scene} of {videoStatus.total_scenes}
+                    {videoStatus.total_scenes === 1
+                      ? 'Portrait · Voiceover · Lip sync'
+                      : `Scene ${videoStatus.current_scene} of ${videoStatus.total_scenes}`}
                   </div>
                   <div style={{ width:280, margin:'0 auto', background:'var(--border)', borderRadius:100, height:6 }}>
                     <div style={{ width:`${videoStatus.progress}%`, background:'var(--accent)', height:'100%', borderRadius:100, transition:'width .4s' }} />
