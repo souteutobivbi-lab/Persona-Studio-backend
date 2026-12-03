@@ -31,6 +31,7 @@ const BACKGROUND_PRESETS = [
   'Modern co-working space — glass partitions, natural daylight',
   'Upscale living room — dark furniture, ambient golden light',
   'Outdoors urban — blurred city background, natural light',
+  'Warm evening podcast studio — dark wooden desk, podcast microphone on a boom arm angled in from the side, soft amber key light from the left, shallow depth of field, bokeh background, intimate creator setup, seated facing camera',
 ]
 
 function defaultShots(n) { return Array.from({ length: n }, (_, i) => ({ ...DEFAULT_SHOT, index: i })) }
@@ -760,59 +761,48 @@ export default function Create() {
             />
           </div>
 
-          {/* 4 scene shot cards */}
+          {/* Single portrait shot setup (talking head is one continuous video) */}
           <div className="form-group">
-            <label>Scene shots ({shotSetup.length} scenes)</label>
-            <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
-              {shotSetup.map((shot, i) => (
-                <div key={i} className="card" style={{ padding:'16px 18px' }}>
-                  <div style={{ fontWeight:700, fontSize:13, marginBottom:12, color:'var(--fg-muted)' }}>
-                    Scene {i + 1}
-                    {scriptOptions[chosenScript] && (
-                      <span style={{ fontWeight:400, marginLeft:8, fontSize:12 }}>
-                        {/* Show first ~60 chars of matching script segment */}
-                        {scriptOptions[chosenScript].script.split(/[.!?]/)[i]?.trim().slice(0, 60)}…
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Shot type */}
-                  <div style={{ marginBottom:10 }}>
-                    <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Shot type</div>
-                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
-                      {SHOT_TYPES.map(t => (
-                        <button
-                          key={t}
-                          className={['filter-chip', shot.shot_type === t && 'active'].filter(Boolean).join(' ')}
-                          onClick={() => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, shot_type: t } : s))}
-                        >{t}</button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Camera direction */}
-                  <div style={{ marginBottom:10 }}>
-                    <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Camera direction</div>
-                    <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
-                      {CAMERA_DIRS.map(d => (
-                        <button
-                          key={d}
-                          className={['filter-chip', shot.camera_dir === d && 'active'].filter(Boolean).join(' ')}
-                          onClick={() => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, camera_dir: d } : s))}
-                        >{d}</button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Optional scene note */}
-                  <input
-                    value={shot.note}
-                    onChange={e => setShotSetup(prev => prev.map((s, j) => j === i ? { ...s, note: e.target.value } : s))}
-                    placeholder="Optional direction — gesture, expression, movement…"
-                    style={{ fontSize:13 }}
-                  />
+            <label>Portrait shot</label>
+            <p style={{ fontSize:13, color:'var(--fg-muted)', marginBottom:12, marginTop:0 }}>
+              Your talking head will be one continuous video. Set up the portrait shot once.
+            </p>
+            <div className="card" style={{ padding:'16px 18px' }}>
+              {/* Shot type */}
+              <div style={{ marginBottom:10 }}>
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Shot type</div>
+                <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                  {SHOT_TYPES.map(t => (
+                    <button
+                      key={t}
+                      className={['filter-chip', shotSetup[0]?.shot_type === t && 'active'].filter(Boolean).join(' ')}
+                      onClick={() => setShotSetup(prev => prev.map((s, j) => j === 0 ? { ...s, shot_type: t } : s))}
+                    >{t}</button>
+                  ))}
                 </div>
-              ))}
+              </div>
+
+              {/* Camera direction */}
+              <div style={{ marginBottom:10 }}>
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginBottom:6 }}>Camera direction</div>
+                <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                  {CAMERA_DIRS.map(d => (
+                    <button
+                      key={d}
+                      className={['filter-chip', shotSetup[0]?.camera_dir === d && 'active'].filter(Boolean).join(' ')}
+                      onClick={() => setShotSetup(prev => prev.map((s, j) => j === 0 ? { ...s, camera_dir: d } : s))}
+                    >{d}</button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optional note */}
+              <input
+                value={shotSetup[0]?.note || ''}
+                onChange={e => setShotSetup(prev => prev.map((s, j) => j === 0 ? { ...s, note: e.target.value } : s))}
+                placeholder="Optional direction — gesture, expression, movement…"
+                style={{ fontSize:13 }}
+              />
             </div>
           </div>
 
