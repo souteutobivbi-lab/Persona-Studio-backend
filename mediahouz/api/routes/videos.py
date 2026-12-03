@@ -565,17 +565,62 @@ def _run_generation(
                 audio_public_url = _upload_audio_to_r2(full_audio_path, video_id)
                 _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
+                    import fal_client as _fal
                     clip_url = None
 
-                    # 1. Try Hedra Character-3 (portrait image + audio → talking head)
-                    try:
-                        _log(video_id, "Trying Hedra Character-3…")
-                        clip_url = _generate_talking_head(portrait_stable_url, audio_public_url)
-                        _log(video_id, f"Hedra succeeded: {clip_url}")
-                    except Exception as hedra_err:
-                        _log(video_id, f"Hedra failed: {hedra_err}")
+                    def _extract_url(result):
+                        return (
+                            (result.get("video") or {}).get("url")
+                            or result.get("url")
+                            or result.get("video_url")
+                        )
 
-                    # 2. Try SadTalker (portrait image + audio → talking head)
+                    # 1. VEED Fabric 1.0 — the Flashtalk successor:
+                    #    image + audio → full-length lip-synced talking head, one call
+                    try:
+                        _log(video_id, "Trying VEED Fabric 1.0…")
+                        result = _fal.subscribe(
+                            "veed/fabric-1.0",
+                            arguments={
+                                "image_url": portrait_stable_url,
+                                "audio_url": audio_public_url,
+                            },
+                        )
+                        clip_url = _extract_url(result)
+                        if not clip_url:
+                            raise RuntimeError(f"VEED Fabric returned no URL: {result}")
+                        _log(video_id, f"VEED Fabric succeeded: {clip_url}")
+                    except Exception as veed_err:
+                        _log(video_id, f"VEED Fabric failed: {veed_err}")
+
+                    # 2. Wav2Lip — image + audio, no stated length limit
+                    if not clip_url:
+                        try:
+                            _log(video_id, "Trying Wav2Lip…")
+                            result = _fal.subscribe(
+                                "fal-ai/wav2lip",
+                                arguments={
+                                    "face_url": portrait_stable_url,
+                                    "audio_url": audio_public_url,
+                                },
+                            )
+                            clip_url = _extract_url(result)
+                            if not clip_url:
+                                raise RuntimeError(f"Wav2Lip returned no URL: {result}")
+                            _log(video_id, f"Wav2Lip succeeded: {clip_url}")
+                        except Exception as w2l_err:
+                            _log(video_id, f"Wav2Lip failed: {w2l_err}")
+
+                    # 3. Hedra Character-3
+                    if not clip_url:
+                        try:
+                            _log(video_id, "Trying Hedra…")
+                            clip_url = _generate_talking_head(portrait_stable_url, audio_public_url)
+                            _log(video_id, f"Hedra succeeded: {clip_url}")
+                        except Exception as hedra_err:
+                            _log(video_id, f"Hedra failed: {hedra_err}")
+
+                    # 4. SadTalker
                     if not clip_url:
                         try:
                             _log(video_id, "Trying SadTalker…")
@@ -584,68 +629,8 @@ def _run_generation(
                         except Exception as st_err:
                             _log(video_id, f"SadTalker failed: {st_err}")
 
-                    # 3. Try Wav2Lip (accepts image OR video + audio, any length,
-                    #    consistent face throughout — the right tool for this job)
-                    if not clip_url:
-                        try:
-                            _log(video_id, "Trying Wav2Lip (image + full audio)…")
-                            import fal_client as _fal
-                            w2l_result = _fal.subscribe(
-                                "fal-ai/wav2lip",
-                                arguments={
-                                    "face_url": portrait_stable_url,
-                                    "audio_url": audio_public_url,
-                                },
-                            )
-                            clip_url = (
-                                (w2l_result.get("video") or {}).get("url")
-                                or w2l_result.get("url")
-                                or w2l_result.get("video_url")
-                            )
-                            if not clip_url:
-                                raise RuntimeError(f"Wav2Lip returned no URL: {w2l_result}")
-                            _log(video_id, f"Wav2Lip succeeded: {clip_url}")
-                        except Exception as w2l_err:
-                            _log(video_id, f"Wav2Lip failed: {w2l_err}")
-
-                    # 4. Try MuseTalk (video + audio — generate one portrait clip,
-                    #    loop to audio length, then apply MuseTalk for consistent look)
-                    if not clip_url:
-                        try:
-                            _log(video_id, "Trying MuseTalk (I2V loop + MuseTalk)…")
-                            audio_dur = _audio_duration(full_audio_path)
-                            raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
-                            raw_clip_path = out_dir / "portrait_raw.mp4"
-                            _download_url(raw_clip_url, raw_clip_path)
-                            # Loop the single clip to full audio duration
-                            looped_path = out_dir / "portrait_looped.mp4"
-                            os.system(
-                                f'ffmpeg -y -stream_loop -1 -i "{raw_clip_path}" '
-                                f'-t {audio_dur:.3f} -c copy "{looped_path}" -loglevel error'
-                            )
-                            looped_r2_url = _upload_video_to_r2(looped_path, f"tmp/video_{video_id}/looped.mp4")
-                            if not looped_r2_url:
-                                raise RuntimeError("Could not upload looped clip to R2 for MuseTalk")
-                            import fal_client as _fal
-                            mt_result = _fal.subscribe(
-                                "fal-ai/musetalk",
-                                arguments={
-                                    "source_video_url": looped_r2_url,
-                                    "audio_url": audio_public_url,
-                                },
-                            )
-                            clip_url = (
-                                (mt_result.get("video") or {}).get("url")
-                                or mt_result.get("url")
-                                or mt_result.get("video_url")
-                            )
-                            if not clip_url:
-                                raise RuntimeError(f"MuseTalk returned no URL: {mt_result}")
-                            _log(video_id, f"MuseTalk succeeded: {clip_url}")
-                        except Exception as mt_err:
-                            _log(video_id, f"MuseTalk failed: {mt_err}")
-
-                    # 5. Last resort: I2V clip + audio merge (no lip sync)
+                    # 5. Last resort: I2V clip + audio merge (no lip sync, but
+                    #    freeze-frames last frame to cover full audio duration)
                     if not clip_url:
                         _log(video_id, "All lip sync methods failed — using I2V + audio merge")
                         raw_clip = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
@@ -662,7 +647,7 @@ def _run_generation(
                                 credits_used=_credit_cost(model, 1, total_secs))
                         return
 
-                    # One of the lip sync methods succeeded — download result
+                    # Lip sync succeeded — download result
                     _download_url(clip_url, final)
                 else:
                     # No R2 public URL — animate + merge locally
