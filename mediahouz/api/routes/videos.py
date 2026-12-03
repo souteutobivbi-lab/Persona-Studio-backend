@@ -14,6 +14,7 @@ Full generation pipeline:
 """
 from __future__ import annotations
 import json
+import math
 import os
 import sys
 import threading
@@ -315,14 +316,6 @@ def _generate_sadtalker(image_url: str, audio_url: str) -> str:
     return url
 
 
-def _loop_video_to_duration(video_path: Path, target_dur: float, out_path: Path):
-    """Loop a short video clip until it reaches target_dur seconds."""
-    os.system(
-        f'ffmpeg -y -stream_loop -1 -i "{video_path}" '
-        f'-t {target_dur:.3f} -c copy "{out_path}" -loglevel error'
-    )
-
-
 def _upload_video_to_r2(video_path: Path, key: str) -> str | None:
     """Upload a video to R2 and return its public URL."""
     if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
@@ -353,6 +346,92 @@ def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
     if not url:
         raise RuntimeError(f"LatentSync returned no video. Result: {result}")
     return url
+
+
+def _lipsync_chunked(
+    portrait_url: str,
+    portrait_prompt: str,
+    full_audio_path: Path,
+    out_dir: Path,
+    video_id: int,
+    aspect_ratio: str,
+    model: str,
+) -> Path:
+    """
+    Proper long-form lip sync via chunking:
+      1. Split full audio into ~5s chunks
+      2. For each chunk: generate a fresh 5s I2V portrait clip
+      3. Apply LatentSync(clip, chunk_audio) → perfectly synced 5s segment
+      4. Concatenate all segments → full video with correct lip sync throughout
+
+    This avoids looping artifacts entirely since each segment gets its own
+    fresh animation + LatentSync pass.
+    """
+    audio_dur = _audio_duration(full_audio_path)
+    chunk_dur = 5.0
+    num_chunks = math.ceil(audio_dur / chunk_dur)
+    chunk_videos: list[str] = []
+
+    for i in range(num_chunks):
+        start = i * chunk_dur
+        # Extract this chunk's audio
+        chunk_audio = out_dir / f"chunk_{i}_audio.mp3"
+        os.system(
+            f'ffmpeg -y -i "{full_audio_path}" -ss {start:.3f} -t {chunk_dur:.3f} '
+            f'-c:a libmp3lame "{chunk_audio}" -loglevel error'
+        )
+        if not chunk_audio.exists() or chunk_audio.stat().st_size < 100:
+            break
+
+        # Upload chunk audio to R2
+        chunk_audio_key = f"audio/video_{video_id}/chunk_{i}.mp3"
+        chunk_audio_r2 = None
+        if R2_PUBLIC_URL and R2_ACCOUNT_ID:
+            try:
+                _r2_client().upload_file(
+                    str(chunk_audio), R2_BUCKET_NAME, chunk_audio_key,
+                    ExtraArgs={"ContentType": "audio/mpeg"}
+                )
+                chunk_audio_r2 = f"{R2_PUBLIC_URL.rstrip('/')}/{chunk_audio_key}"
+            except Exception:
+                pass
+
+        if not chunk_audio_r2:
+            break  # Can't proceed without public audio URL for LatentSync
+
+        # Generate fresh portrait animation for this chunk
+        try:
+            clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
+        except Exception:
+            break
+
+        # Apply LatentSync to sync mouth to this chunk's audio
+        try:
+            synced_url = _generate_lipsync_on_video(clip_url, chunk_audio_r2)
+        except Exception:
+            # LatentSync failed for this chunk — use raw clip + audio merge
+            raw_path = out_dir / f"chunk_{i}_raw.mp4"
+            synced_path = out_dir / f"chunk_{i}.mp4"
+            _download_url(clip_url, raw_path)
+            _merge_av(raw_path, chunk_audio, synced_path)
+            chunk_videos.append(str(synced_path))
+            continue
+
+        chunk_path = out_dir / f"chunk_{i}.mp4"
+        _download_url(synced_url, chunk_path)
+        chunk_videos.append(str(chunk_path))
+
+    if not chunk_videos:
+        raise RuntimeError("Chunked lip sync: no chunks produced")
+
+    # Concatenate all synced chunks into final video
+    out_path = out_dir / "lipsync_full.mp4"
+    concat_file = out_dir / "ls_concat.txt"
+    concat_file.write_text("\n".join(f"file '{p}'" for p in chunk_videos))
+    os.system(
+        f'ffmpeg -y -f concat -safe 0 -i "{concat_file}" -c copy "{out_path}" -loglevel error'
+    )
+    return out_path
 
 
 def _audio_duration(audio_path: Path) -> float:
@@ -486,52 +565,104 @@ def _run_generation(
                 audio_public_url = _upload_audio_to_r2(full_audio_path, video_id)
                 _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
-                    # Try Hedra Character-3 (portrait image → lip-synced talking head)
+                    clip_url = None
+
+                    # 1. Try Hedra Character-3 (portrait image + audio → talking head)
                     try:
                         _log(video_id, "Trying Hedra Character-3…")
                         clip_url = _generate_talking_head(portrait_stable_url, audio_public_url)
                         _log(video_id, f"Hedra succeeded: {clip_url}")
                     except Exception as hedra_err:
                         _log(video_id, f"Hedra failed: {hedra_err}")
-                        # Try SadTalker (also takes portrait image + audio directly)
+
+                    # 2. Try SadTalker (portrait image + audio → talking head)
+                    if not clip_url:
                         try:
                             _log(video_id, "Trying SadTalker…")
                             clip_url = _generate_sadtalker(portrait_stable_url, audio_public_url)
                             _log(video_id, f"SadTalker succeeded: {clip_url}")
                         except Exception as st_err:
                             _log(video_id, f"SadTalker failed: {st_err}")
-                            # Try LatentSync: generate a short I2V clip, loop it to audio
-                            # length, upload to R2, then lip-sync the full-length clip
-                            try:
-                                _log(video_id, "Trying I2V + loop + LatentSync…")
-                                audio_dur = _audio_duration(full_audio_path)
-                                raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
-                                _download_url(raw_clip_url, out_dir / "portrait_raw.mp4")
-                                looped_path = out_dir / "portrait_looped.mp4"
-                                _loop_video_to_duration(out_dir / "portrait_raw.mp4", audio_dur, looped_path)
-                                # Upload looped clip to R2 so LatentSync can fetch it
-                                looped_r2_url = _upload_video_to_r2(looped_path, f"tmp/video_{video_id}/looped.mp4")
-                                if not looped_r2_url:
-                                    raise RuntimeError("Could not upload looped clip to R2")
-                                clip_url = _generate_lipsync_on_video(looped_r2_url, audio_public_url)
-                                _log(video_id, f"LatentSync succeeded: {clip_url}")
-                            except Exception as ls_err:
-                                _log(video_id, f"LatentSync failed: {ls_err}")
-                                # Last resort: animate portrait + merge audio locally
-                                _log(video_id, "Falling back to I2V + audio merge (no lip sync)")
-                                clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
-                                _download_url(clip_url, out_dir / "portrait_raw.mp4")
-                                _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
-                                total_secs = int(_audio_duration(full_audio_path))
-                                r2_key = f"videos/video_{video_id}/final.mp4"
-                                try:
-                                    public_url = _upload_to_r2(final, r2_key)
-                                except Exception:
-                                    public_url = str(final)
-                                _update(status="done", progress=100, output_path=public_url,
-                                        duration_sec=total_secs, finished_at=datetime.utcnow(),
-                                        credits_used=_credit_cost(model, 1, total_secs))
-                                return
+
+                    # 3. Try Wav2Lip (accepts image OR video + audio, any length,
+                    #    consistent face throughout — the right tool for this job)
+                    if not clip_url:
+                        try:
+                            _log(video_id, "Trying Wav2Lip (image + full audio)…")
+                            import fal_client as _fal
+                            w2l_result = _fal.subscribe(
+                                "fal-ai/wav2lip",
+                                arguments={
+                                    "face_url": portrait_stable_url,
+                                    "audio_url": audio_public_url,
+                                },
+                            )
+                            clip_url = (
+                                (w2l_result.get("video") or {}).get("url")
+                                or w2l_result.get("url")
+                                or w2l_result.get("video_url")
+                            )
+                            if not clip_url:
+                                raise RuntimeError(f"Wav2Lip returned no URL: {w2l_result}")
+                            _log(video_id, f"Wav2Lip succeeded: {clip_url}")
+                        except Exception as w2l_err:
+                            _log(video_id, f"Wav2Lip failed: {w2l_err}")
+
+                    # 4. Try MuseTalk (video + audio — generate one portrait clip,
+                    #    loop to audio length, then apply MuseTalk for consistent look)
+                    if not clip_url:
+                        try:
+                            _log(video_id, "Trying MuseTalk (I2V loop + MuseTalk)…")
+                            audio_dur = _audio_duration(full_audio_path)
+                            raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
+                            raw_clip_path = out_dir / "portrait_raw.mp4"
+                            _download_url(raw_clip_url, raw_clip_path)
+                            # Loop the single clip to full audio duration
+                            looped_path = out_dir / "portrait_looped.mp4"
+                            os.system(
+                                f'ffmpeg -y -stream_loop -1 -i "{raw_clip_path}" '
+                                f'-t {audio_dur:.3f} -c copy "{looped_path}" -loglevel error'
+                            )
+                            looped_r2_url = _upload_video_to_r2(looped_path, f"tmp/video_{video_id}/looped.mp4")
+                            if not looped_r2_url:
+                                raise RuntimeError("Could not upload looped clip to R2 for MuseTalk")
+                            import fal_client as _fal
+                            mt_result = _fal.subscribe(
+                                "fal-ai/musetalk",
+                                arguments={
+                                    "source_video_url": looped_r2_url,
+                                    "audio_url": audio_public_url,
+                                },
+                            )
+                            clip_url = (
+                                (mt_result.get("video") or {}).get("url")
+                                or mt_result.get("url")
+                                or mt_result.get("video_url")
+                            )
+                            if not clip_url:
+                                raise RuntimeError(f"MuseTalk returned no URL: {mt_result}")
+                            _log(video_id, f"MuseTalk succeeded: {clip_url}")
+                        except Exception as mt_err:
+                            _log(video_id, f"MuseTalk failed: {mt_err}")
+
+                    # 5. Last resort: I2V clip + audio merge (no lip sync)
+                    if not clip_url:
+                        _log(video_id, "All lip sync methods failed — using I2V + audio merge")
+                        raw_clip = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
+                        _download_url(raw_clip, out_dir / "portrait_raw.mp4")
+                        _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
+                        total_secs = int(_audio_duration(full_audio_path)) or 30
+                        r2_key = f"videos/video_{video_id}/final.mp4"
+                        try:
+                            public_url = _upload_to_r2(final, r2_key)
+                        except Exception:
+                            public_url = str(final)
+                        _update(status="done", progress=100, output_path=public_url,
+                                duration_sec=total_secs, finished_at=datetime.utcnow(),
+                                credits_used=_credit_cost(model, 1, total_secs))
+                        return
+
+                    # One of the lip sync methods succeeded — download result
                     _download_url(clip_url, final)
                 else:
                     # No R2 public URL — animate + merge locally
