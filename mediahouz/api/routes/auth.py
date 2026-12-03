@@ -73,3 +73,18 @@ def me(user: User = Depends(get_current_user)):
         "plan": user.plan,
         "created_at": user.created_at,
     }
+
+
+ADMIN_SECRET = __import__("os").getenv("ADMIN_SECRET", "")
+
+@router.post("/admin/add-credits")
+def admin_add_credits(body: dict, session: Session = Depends(get_session)):
+    """Add credits to a user. Requires ADMIN_SECRET header or env var match."""
+    if not ADMIN_SECRET or body.get("secret") != ADMIN_SECRET:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    user = session.exec(select(User).where(User.email == body.get("email", ""))).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.credits += int(body.get("credits", 0))
+    session.add(user); session.commit()
+    return {"email": user.email, "credits": user.credits}

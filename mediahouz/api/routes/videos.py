@@ -133,19 +133,18 @@ def _fal_post(endpoint: str, payload: dict, timeout: int = 300) -> dict:
 
 def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
     """Image-to-video: animate a scene image into a clip. Returns video URL."""
-    # Map model slug to fal endpoint
+    # Verified fal endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
-        "kling-v3":          "fal-ai/kling-video/v2.0/master/image-to-video",
-        "kling-v2":          "fal-ai/kling-video/v1.6/pro/image-to-video",
-        "minimax-h3":        "fal-ai/minimax-video/image-to-video",
-        "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
-        "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
-        "luma-ray3":         "fal-ai/luma-dream-machine/ray-2/image-to-video",
-        "seedance":          "fal-ai/seedance-1-lite/image-to-video",
-        "runway-gen4":       "fal-ai/runway-gen3/image-to-video",
-        "wan-3.0":           "fal-ai/wan-i2v",
+        "kling-v3":          "fal-ai/kling-video/v3/pro/image-to-video",
+        "kling-v2":          "fal-ai/kling-video/v3/pro/image-to-video",
+        "minimax-h3":        "minimax/h3-max/image-to-video",
+        "minimax-turbo":     "minimax/h3-max-turbo/image-to-video",
+        "minimax-h3-lite":   "minimax/h3-max/image-to-video",
+        "luma-ray3":         "luma/agent/ray/v3.2/image-to-video",
+        "seedance":          "bytedance/seedance-2.5/image-to-video",
+        "wan-3.0":           "alibaba/wan-3.0-prime/reference-to-video",
     }
-    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/ray-2/image-to-video")
+    endpoint = model_map.get(model, "luma/agent/ray/v3.2/image-to-video")
 
     result = _fal_post(endpoint, {
         "image_url": image_url,
@@ -163,17 +162,18 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
 
 def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
     """Text-to-video fallback when no reference image is available."""
+    # Verified fal T2V endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
-        "kling-v3":          "fal-ai/kling-video/v2.0/master/text-to-video",
-        "kling-v2":          "fal-ai/kling-video/v1.6/pro/text-to-video",
-        "minimax-h3":        "fal-ai/minimax-video/image-to-video",
-        "minimax-turbo":     "fal-ai/minimax-video/image-to-video",
-        "minimax-h3-lite":   "fal-ai/minimax-video/image-to-video",
-        "luma-ray3":         "fal-ai/luma-dream-machine/ray-2",
-        "seedance":          "fal-ai/seedance-1-lite",
+        "kling-v3":          "fal-ai/kling-video/v3/pro/text-to-video",
+        "kling-v2":          "fal-ai/kling-video/v3/pro/text-to-video",
+        "minimax-h3":        "minimax/h3-max/text-to-video",
+        "minimax-turbo":     "minimax/h3-max-turbo/text-to-video",
+        "minimax-h3-lite":   "minimax/h3-max/text-to-video",
+        "luma-ray3":         "luma/agent/ray/v3.2/text-to-video",
+        "seedance":          "bytedance/seedance-2.5/text-to-video",
         "veo-3.1-lite":      "fal-ai/veo2",
     }
-    endpoint = model_map.get(model, "fal-ai/luma-dream-machine/ray-2")
+    endpoint = model_map.get(model, "luma/agent/ray/v3.2/text-to-video")
 
     result = _fal_post(endpoint, {
         "prompt": prompt,
