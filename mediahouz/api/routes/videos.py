@@ -244,6 +244,32 @@ def _upload_audio_to_r2(audio_path: Path) -> str | None:
         return None
 
 
+def _upload_image_to_r2(image_path: Path, key: str) -> str | None:
+    """Upload image file to R2 and return public URL, or None if R2 not configured."""
+    if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+        return None
+    try:
+        client = _r2_client()
+        client.upload_file(str(image_path), R2_BUCKET_NAME, key,
+                           ExtraArgs={"ContentType": "image/jpeg"})
+        if R2_PUBLIC_URL:
+            return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+        return None
+    except Exception:
+        return None
+
+
+def _log(video_id: int, msg: str):
+    """Append a log line to the video's log file for debugging."""
+    try:
+        log_path = OUTPUT_DIR / f"video_{video_id}" / "generation.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a") as f:
+            f.write(f"[{datetime.utcnow().isoformat()}] {msg}\n")
+    except Exception:
+        pass
+
+
 def _generate_talking_head(image_url: str, audio_url: str) -> str:
     """Use fal Hedra to generate a talking head video from portrait + audio."""
     import fal_client
@@ -261,13 +287,34 @@ def _generate_talking_head(image_url: str, audio_url: str) -> str:
     return url
 
 
-def _generate_lipsync(image_url: str, audio_url: str) -> str:
-    """Use fal LatentSync as fallback lip sync."""
+def _generate_sadtalker(image_url: str, audio_url: str) -> str:
+    """Use fal SadTalker as fallback — takes portrait image + audio → talking head video."""
+    import fal_client
+    result = fal_client.subscribe(
+        "fal-ai/sadtalker",
+        arguments={
+            "source_image_url": image_url,
+            "driven_audio_url": audio_url,
+            "face_model_resolution": "256",
+            "expression_scale": 1.0,
+            "still_mode": False,
+            "preprocess": "crop",
+        },
+    )
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else str(video)
+    if not url:
+        raise RuntimeError(f"SadTalker returned no video. Result: {result}")
+    return url
+
+
+def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
+    """Use fal LatentSync on an existing video clip + audio → lip-synced video."""
     import fal_client
     result = fal_client.subscribe(
         "fal-ai/latentsync",
         arguments={
-            "video_url": image_url,
+            "video_url": video_url,
             "audio_url": audio_url,
         },
     )
@@ -356,6 +403,7 @@ def _run_generation(
         # ── Talking head: one portrait + full script audio → single video ──────
         if mode == "talking_head":
             _update(current_scene=0, progress=20)
+            _log(video_id, "Talking head pipeline started")
 
             # Use first scene for portrait image and wardrobe/background prompt
             first = scenes[0] if scenes else {}
@@ -367,15 +415,25 @@ def _run_generation(
             outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note     = f"background: {background}, " if background else ""
             portrait_prompt = f"{shot_type}, {camera_dir}, {char_prefix}{outfit_note}{bg_note}portrait, {style_sfx}"
+            _log(video_id, f"Portrait prompt: {portrait_prompt}")
 
-            # Generate persona portrait image
+            # Generate persona portrait image via LoRA, then immediately upload to R2
+            # so the URL stays stable for Hedra (fal CDN URLs can expire in minutes)
+            portrait_stable_url = None
             if lora_weights_url:
                 try:
-                    portrait_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
-                except Exception:
-                    portrait_url = None
-            else:
-                portrait_url = None
+                    fal_portrait_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
+                    _log(video_id, f"Portrait generated: {fal_portrait_url}")
+                    # Download then re-upload to R2 for a permanent URL
+                    portrait_local = out_dir / "portrait.jpg"
+                    _download_url(fal_portrait_url, portrait_local)
+                    r2_portrait_key = f"images/video_{video_id}/portrait.jpg"
+                    stable = _upload_image_to_r2(portrait_local, r2_portrait_key)
+                    portrait_stable_url = stable or fal_portrait_url  # fallback to fal URL if R2 fails
+                    _log(video_id, f"Portrait stable URL: {portrait_stable_url}")
+                except Exception as e:
+                    _log(video_id, f"Portrait generation failed: {e}")
+                    portrait_stable_url = None
 
             _update(current_scene=0, progress=40)
 
@@ -383,43 +441,65 @@ def _run_generation(
             full_script = " ".join(
                 s.get("voiceover_text") or s.get("narration") or "" for s in scenes
             ).strip()
+            _log(video_id, f"Full script ({len(full_script)} chars): {full_script[:200]}…")
             full_audio_path = out_dir / "full_voiceover.mp3"
-            has_audio = full_script and _generate_voiceover(full_script, voice_id, full_audio_path)
+            has_audio = bool(full_script) and _generate_voiceover(full_script, voice_id, full_audio_path)
+            _log(video_id, f"Audio generated: {has_audio}, voice_id: {voice_id}")
 
             _update(current_scene=0, progress=55)
 
             final = out_dir / "final.mp4"
-            if portrait_url and has_audio:
+            if portrait_stable_url and has_audio:
                 audio_public_url = _upload_audio_to_r2(full_audio_path)
+                _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
+                    # Try Hedra Character-3 (portrait image → lip-synced talking head)
                     try:
-                        clip_url = _generate_talking_head(portrait_url, audio_public_url)
-                    except Exception:
+                        _log(video_id, "Trying Hedra Character-3…")
+                        clip_url = _generate_talking_head(portrait_stable_url, audio_public_url)
+                        _log(video_id, f"Hedra succeeded: {clip_url}")
+                    except Exception as hedra_err:
+                        _log(video_id, f"Hedra failed: {hedra_err}")
+                        # Try SadTalker (also takes portrait image + audio directly)
                         try:
-                            clip_url = _generate_lipsync(portrait_url, audio_public_url)
-                        except Exception:
-                            # Last resort: animate portrait + merge audio
-                            clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
-                            _download_url(clip_url, out_dir / "portrait_raw.mp4")
-                            _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
-                            total_secs = int(_audio_duration(full_audio_path))
-                            r2_key = f"videos/video_{video_id}/final.mp4"
+                            _log(video_id, "Trying SadTalker…")
+                            clip_url = _generate_sadtalker(portrait_stable_url, audio_public_url)
+                            _log(video_id, f"SadTalker succeeded: {clip_url}")
+                        except Exception as st_err:
+                            _log(video_id, f"SadTalker failed: {st_err}")
+                            # Try LatentSync: generate a short video first, then lip-sync it
                             try:
-                                public_url = _upload_to_r2(final, r2_key)
-                            except Exception:
-                                public_url = str(final)
-                            _update(status="done", progress=100, output_path=public_url,
-                                    duration_sec=total_secs, finished_at=datetime.utcnow(),
-                                    credits_used=_credit_cost(model, 1, total_secs))
-                            return
+                                _log(video_id, "Trying I2V + LatentSync…")
+                                raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
+                                clip_url = _generate_lipsync_on_video(raw_clip_url, audio_public_url)
+                                _log(video_id, f"LatentSync succeeded: {clip_url}")
+                            except Exception as ls_err:
+                                _log(video_id, f"LatentSync failed: {ls_err}")
+                                # Last resort: animate portrait + merge audio locally
+                                _log(video_id, "Falling back to I2V + audio merge (no lip sync)")
+                                clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
+                                _download_url(clip_url, out_dir / "portrait_raw.mp4")
+                                _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
+                                total_secs = int(_audio_duration(full_audio_path))
+                                r2_key = f"videos/video_{video_id}/final.mp4"
+                                try:
+                                    public_url = _upload_to_r2(final, r2_key)
+                                except Exception:
+                                    public_url = str(final)
+                                _update(status="done", progress=100, output_path=public_url,
+                                        duration_sec=total_secs, finished_at=datetime.utcnow(),
+                                        credits_used=_credit_cost(model, 1, total_secs))
+                                return
                     _download_url(clip_url, final)
                 else:
                     # No R2 public URL — animate + merge locally
-                    clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
+                    _log(video_id, "No R2 public URL — using I2V + local audio merge")
+                    clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
                     _download_url(clip_url, out_dir / "portrait_raw.mp4")
                     _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
             elif has_audio:
                 # No portrait — T2V + merge audio
+                _log(video_id, "No portrait — using T2V + audio merge")
                 clip_url = _generate_clip_t2v(portrait_prompt, 5, aspect_ratio, model)
                 _download_url(clip_url, out_dir / "portrait_raw.mp4")
                 _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
@@ -641,7 +721,7 @@ def start_generation(
         model=body.model,
         visual_style=lora_style,
         aspect_ratio=body.aspect_ratio,
-        total_scenes=len(scenes),
+        total_scenes=1 if body.mode == "talking_head" else len(scenes),
         credits_used=cost,
     )
     session.add(video); session.commit(); session.refresh(video)
@@ -702,6 +782,19 @@ def list_videos(user: User = Depends(get_current_user), session: Session = Depen
         }
         for v in videos
     ]
+
+
+@router.get("/{video_id}/log")
+def video_log(video_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """Return generation log for debugging (last 200 lines)."""
+    video = session.get(Video, video_id)
+    if not video or video.user_id != user.id:
+        raise HTTPException(404, "Video not found")
+    log_path = OUTPUT_DIR / f"video_{video_id}" / "generation.log"
+    if not log_path.exists():
+        return {"log": "No log file found — video may not have started yet."}
+    lines = log_path.read_text().splitlines()
+    return {"log": "\n".join(lines[-200:])}
 
 
 @router.delete("/{video_id}")
