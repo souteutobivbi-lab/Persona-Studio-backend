@@ -228,6 +228,56 @@ def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
     return False
 
 
+def _upload_audio_to_r2(audio_path: Path) -> str | None:
+    """Upload audio file to R2 and return public URL, or None if R2 not configured."""
+    if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+        return None
+    try:
+        key = f"audio/{audio_path.name}"
+        client = _r2_client()
+        client.upload_file(str(audio_path), R2_BUCKET_NAME, key,
+                           ExtraArgs={"ContentType": "audio/mpeg"})
+        if R2_PUBLIC_URL:
+            return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+        return None
+    except Exception:
+        return None
+
+
+def _generate_talking_head(image_url: str, audio_url: str) -> str:
+    """Use fal Hedra to generate a talking head video from portrait + audio."""
+    import fal_client
+    result = fal_client.subscribe(
+        "fal-ai/hedra-character-3",
+        arguments={
+            "portrait_image_url": image_url,
+            "audio_url": audio_url,
+        },
+    )
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else str(video)
+    if not url:
+        raise RuntimeError(f"Hedra returned no video. Result: {result}")
+    return url
+
+
+def _generate_lipsync(image_url: str, audio_url: str) -> str:
+    """Use fal LatentSync as fallback lip sync."""
+    import fal_client
+    result = fal_client.subscribe(
+        "fal-ai/latentsync",
+        arguments={
+            "video_url": image_url,
+            "audio_url": audio_url,
+        },
+    )
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else str(video)
+    if not url:
+        raise RuntimeError(f"LatentSync returned no video. Result: {result}")
+    return url
+
+
 def _merge_av(video_path: Path, audio_path: Path, out_path: Path):
     """Merge video + audio into one file using ffmpeg."""
     os.system(
@@ -255,9 +305,10 @@ def _run_generation(
     model: str,
     aspect_ratio: str,
     lora_style: str,
-    lora_weights_url: str,        # Replicate LoRA model ID, e.g. "user/model-name" (trained once per persona)
+    lora_weights_url: str,        # fal LoRA weights URL (trained once per persona)
     voice_id: str,                # ElevenLabs voice id
     character_description: str,   # trigger token + physical description for prompt prefix
+    mode: str = "",               # "talking_head" enables lip sync pipeline
 ):
     from sqlmodel import Session as _Sess
     from ..db import engine
@@ -315,24 +366,41 @@ def _run_generation(
             else:
                 scene_img_url = None
 
-            # ── Step B: Generate video clip ───────────────────────────────
+            # ── Step B: Voiceover (early so we can use it for lip sync) ──────
+            audio_path  = out_dir / f"scene_{i}_audio.mp3"
+            scene_final = out_dir / f"scene_{i}.mp4"
+            has_audio   = voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
+
+            # ── Step C: Generate video clip ───────────────────────────────
             raw_video = out_dir / f"scene_{i}_raw.mp4"
-            if scene_img_url:
+
+            if mode == "talking_head" and scene_img_url and has_audio:
+                # Upload audio so fal can fetch it via public URL
+                audio_public_url = _upload_audio_to_r2(audio_path)
+                if audio_public_url:
+                    try:
+                        clip_url = _generate_talking_head(scene_img_url, audio_public_url)
+                    except Exception:
+                        try:
+                            clip_url = _generate_lipsync(scene_img_url, audio_public_url)
+                        except Exception:
+                            clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
+                    _download_url(clip_url, raw_video)
+                    scene_videos.append(str(raw_video))  # audio baked in
+                    continue
+                # No public audio URL — fall through to I2V + merge
+                clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
+            elif scene_img_url:
                 clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
             else:
                 clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
 
             _download_url(clip_url, raw_video)
 
-            # ── Step C: Voiceover ─────────────────────────────────────────
-            audio_path  = out_dir / f"scene_{i}_audio.mp3"
-            scene_final = out_dir / f"scene_{i}.mp4"
-            has_audio   = voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
-
             if has_audio:
                 _merge_av(raw_video, audio_path, scene_final)
             else:
-                scene_final = raw_video   # no audio — use raw clip as-is
+                scene_final = raw_video
 
             scene_videos.append(str(scene_final))
 
@@ -501,6 +569,7 @@ def start_generation(
         args=(
             video.id, scenes, body.model, body.aspect_ratio,
             lora_style, lora_weights_url, voice_id, character_description,
+            body.mode or "",
         ),
         daemon=True,
     )
