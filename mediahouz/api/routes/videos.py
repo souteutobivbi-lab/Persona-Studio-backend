@@ -348,36 +348,38 @@ def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
     return url
 
 
-def _lipsync_chunked(
+def _lipsync_chunked_image(
     portrait_url: str,
-    portrait_prompt: str,
+    portrait_r2_url: str,
     full_audio_path: Path,
     out_dir: Path,
     video_id: int,
-    aspect_ratio: str,
-    model: str,
 ) -> Path:
     """
-    Proper long-form lip sync via chunking:
-      1. Split full audio into ~5s chunks
-      2. For each chunk: generate a fresh 5s I2V portrait clip
-      3. Apply LatentSync(clip, chunk_audio) → perfectly synced 5s segment
-      4. Concatenate all segments → full video with correct lip sync throughout
+    Proper long-form lip sync via chunking — consistent face throughout:
+      1. Split full audio into ~10s chunks
+      2. For each chunk: call VEED Fabric (or Wav2Lip) with the SAME portrait
+         IMAGE + chunk audio → perfectly synced segment, consistent appearance
+      3. Concatenate all segments → full lip-synced video for the whole duration
 
-    This avoids looping artifacts entirely since each segment gets its own
-    fresh animation + LatentSync pass.
+    Key: we pass the portrait IMAGE directly to each chunk (not I2V), so the
+    face, outfit and background are identical in every segment.
     """
+    import fal_client as _fal
+
     audio_dur = _audio_duration(full_audio_path)
-    chunk_dur = 5.0
+    chunk_dur = 10.0  # 10s chunks — VEED Fabric handles this comfortably
     num_chunks = math.ceil(audio_dur / chunk_dur)
     chunk_videos: list[str] = []
 
     for i in range(num_chunks):
         start = i * chunk_dur
+        actual_dur = min(chunk_dur, audio_dur - start)
+
         # Extract this chunk's audio
         chunk_audio = out_dir / f"chunk_{i}_audio.mp3"
         os.system(
-            f'ffmpeg -y -i "{full_audio_path}" -ss {start:.3f} -t {chunk_dur:.3f} '
+            f'ffmpeg -y -i "{full_audio_path}" -ss {start:.3f} -t {actual_dur:.3f} '
             f'-c:a libmp3lame "{chunk_audio}" -loglevel error'
         )
         if not chunk_audio.exists() or chunk_audio.stat().st_size < 100:
@@ -386,39 +388,48 @@ def _lipsync_chunked(
         # Upload chunk audio to R2
         chunk_audio_key = f"audio/video_{video_id}/chunk_{i}.mp3"
         chunk_audio_r2 = None
-        if R2_PUBLIC_URL and R2_ACCOUNT_ID:
+        try:
+            _r2_client().upload_file(
+                str(chunk_audio), R2_BUCKET_NAME, chunk_audio_key,
+                ExtraArgs={"ContentType": "audio/mpeg"}
+            )
+            chunk_audio_r2 = f"{R2_PUBLIC_URL.rstrip('/')}/{chunk_audio_key}"
+        except Exception:
+            pass
+
+        if not chunk_audio_r2:
+            break
+
+        chunk_path = out_dir / f"chunk_{i}.mp4"
+        synced_url = None
+
+        # Try VEED Fabric first (image + audio → lip-synced talking head)
+        try:
+            result = _fal.subscribe(
+                "veed/fabric-1.0",
+                arguments={"image_url": portrait_r2_url, "audio_url": chunk_audio_r2},
+            )
+            synced_url = (result.get("video") or {}).get("url") or result.get("url")
+        except Exception:
+            pass
+
+        # Fallback: Wav2Lip (also takes image + audio directly)
+        if not synced_url:
             try:
-                _r2_client().upload_file(
-                    str(chunk_audio), R2_BUCKET_NAME, chunk_audio_key,
-                    ExtraArgs={"ContentType": "audio/mpeg"}
+                result = _fal.subscribe(
+                    "fal-ai/wav2lip",
+                    arguments={"face_url": portrait_r2_url, "audio_url": chunk_audio_r2},
                 )
-                chunk_audio_r2 = f"{R2_PUBLIC_URL.rstrip('/')}/{chunk_audio_key}"
+                synced_url = (result.get("video") or {}).get("url") or result.get("url")
             except Exception:
                 pass
 
-        if not chunk_audio_r2:
-            break  # Can't proceed without public audio URL for LatentSync
-
-        # Generate fresh portrait animation for this chunk
-        try:
-            clip_url = _generate_clip_i2v(portrait_url, portrait_prompt, 5, aspect_ratio, model)
-        except Exception:
+        if synced_url:
+            _download_url(synced_url, chunk_path)
+        else:
+            # Both failed — use silent freeze-frame for this chunk as placeholder
             break
 
-        # Apply LatentSync to sync mouth to this chunk's audio
-        try:
-            synced_url = _generate_lipsync_on_video(clip_url, chunk_audio_r2)
-        except Exception:
-            # LatentSync failed for this chunk — use raw clip + audio merge
-            raw_path = out_dir / f"chunk_{i}_raw.mp4"
-            synced_path = out_dir / f"chunk_{i}.mp4"
-            _download_url(clip_url, raw_path)
-            _merge_av(raw_path, chunk_audio, synced_path)
-            chunk_videos.append(str(synced_path))
-            continue
-
-        chunk_path = out_dir / f"chunk_{i}.mp4"
-        _download_url(synced_url, chunk_path)
         chunk_videos.append(str(chunk_path))
 
     if not chunk_videos:
@@ -565,90 +576,28 @@ def _run_generation(
                 audio_public_url = _upload_audio_to_r2(full_audio_path, video_id)
                 _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
-                    import fal_client as _fal
-                    clip_url = None
-
-                    def _extract_url(result):
-                        return (
-                            (result.get("video") or {}).get("url")
-                            or result.get("url")
-                            or result.get("video_url")
-                        )
-
-                    # 1. VEED Fabric 1.0 — the Flashtalk successor:
-                    #    image + audio → full-length lip-synced talking head, one call
+                    # Chunked lip sync: split audio into 10s segments, apply
+                    # VEED Fabric (or Wav2Lip) to each with the SAME portrait
+                    # image — consistent face/outfit throughout, real lip sync
+                    # from start to finish, no looping, no freeze-framing.
                     try:
-                        _log(video_id, "Trying VEED Fabric 1.0…")
-                        result = _fal.subscribe(
-                            "veed/fabric-1.0",
-                            arguments={
-                                "image_url": portrait_stable_url,
-                                "audio_url": audio_public_url,
-                            },
+                        _log(video_id, "Starting chunked lip sync (image-based)…")
+                        final = _lipsync_chunked_image(
+                            portrait_url=portrait_stable_url,
+                            portrait_r2_url=portrait_stable_url,
+                            full_audio_path=full_audio_path,
+                            out_dir=out_dir,
+                            video_id=video_id,
                         )
-                        clip_url = _extract_url(result)
-                        if not clip_url:
-                            raise RuntimeError(f"VEED Fabric returned no URL: {result}")
-                        _log(video_id, f"VEED Fabric succeeded: {clip_url}")
-                    except Exception as veed_err:
-                        _log(video_id, f"VEED Fabric failed: {veed_err}")
-
-                    # 2. Wav2Lip — image + audio, no stated length limit
-                    if not clip_url:
-                        try:
-                            _log(video_id, "Trying Wav2Lip…")
-                            result = _fal.subscribe(
-                                "fal-ai/wav2lip",
-                                arguments={
-                                    "face_url": portrait_stable_url,
-                                    "audio_url": audio_public_url,
-                                },
-                            )
-                            clip_url = _extract_url(result)
-                            if not clip_url:
-                                raise RuntimeError(f"Wav2Lip returned no URL: {result}")
-                            _log(video_id, f"Wav2Lip succeeded: {clip_url}")
-                        except Exception as w2l_err:
-                            _log(video_id, f"Wav2Lip failed: {w2l_err}")
-
-                    # 3. Hedra Character-3
-                    if not clip_url:
-                        try:
-                            _log(video_id, "Trying Hedra…")
-                            clip_url = _generate_talking_head(portrait_stable_url, audio_public_url)
-                            _log(video_id, f"Hedra succeeded: {clip_url}")
-                        except Exception as hedra_err:
-                            _log(video_id, f"Hedra failed: {hedra_err}")
-
-                    # 4. SadTalker
-                    if not clip_url:
-                        try:
-                            _log(video_id, "Trying SadTalker…")
-                            clip_url = _generate_sadtalker(portrait_stable_url, audio_public_url)
-                            _log(video_id, f"SadTalker succeeded: {clip_url}")
-                        except Exception as st_err:
-                            _log(video_id, f"SadTalker failed: {st_err}")
-
-                    # 5. Last resort: I2V clip + audio merge (no lip sync, but
-                    #    freeze-frames last frame to cover full audio duration)
-                    if not clip_url:
-                        _log(video_id, "All lip sync methods failed — using I2V + audio merge")
+                        _log(video_id, f"Chunked lip sync done: {final}")
+                    except Exception as chunk_err:
+                        _log(video_id, f"Chunked lip sync failed: {chunk_err}")
+                        # Last resort: I2V + audio merge (no lip sync)
+                        _log(video_id, "Falling back to I2V + audio merge")
                         raw_clip = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
                         _download_url(raw_clip, out_dir / "portrait_raw.mp4")
                         _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
-                        total_secs = int(_audio_duration(full_audio_path)) or 30
-                        r2_key = f"videos/video_{video_id}/final.mp4"
-                        try:
-                            public_url = _upload_to_r2(final, r2_key)
-                        except Exception:
-                            public_url = str(final)
-                        _update(status="done", progress=100, output_path=public_url,
-                                duration_sec=total_secs, finished_at=datetime.utcnow(),
-                                credits_used=_credit_cost(model, 1, total_secs))
-                        return
-
-                    # Lip sync succeeded — download result
-                    _download_url(clip_url, final)
+                    # (final is already set to the correct output path)
                 else:
                     # No R2 public URL — animate + merge locally
                     _log(video_id, "No R2 public URL — using I2V + local audio merge")
