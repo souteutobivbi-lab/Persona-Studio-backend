@@ -85,11 +85,22 @@ function VideoCard({ video, onDelete }) {
   return (
     <div className="video-card card">
       <div className="video-thumb">
-        <span style={{ fontSize: 28, opacity: .3 }}>▶</span>
-        {['pending','generating'].includes(video.status) && (
-          <div className="video-progress-bar">
-            <div className="video-progress-fill" style={{ width: `${video.progress}%` }} />
-          </div>
+        {video.status === 'done' && video.output_path ? (
+          <video
+            src={video.output_path}
+            controls
+            playsInline
+            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 8 }}
+          />
+        ) : (
+          <>
+            <span style={{ fontSize: 28, opacity: .3 }}>▶</span>
+            {['pending','generating'].includes(video.status) && (
+              <div className="video-progress-bar">
+                <div className="video-progress-fill" style={{ width: `${video.progress}%` }} />
+              </div>
+            )}
+          </>
         )}
       </div>
       <div className="video-info">
@@ -111,9 +122,14 @@ function VideoCard({ video, onDelete }) {
           <div style={{ fontSize: 12, color: '#DC2626' }}>{video.error}</div>
         )}
         {video.status === 'done' && video.output_path && (
-          <div style={{ fontSize: 12, color: 'var(--fg-muted)', wordBreak: 'break-all' }}>
-            {video.output_path}
-          </div>
+          <a
+            href={video.output_path}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
+          >
+            ↓ Download video
+          </a>
         )}
         <button
           className="btn btn-danger"
