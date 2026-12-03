@@ -228,12 +228,12 @@ def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
     return False
 
 
-def _upload_audio_to_r2(audio_path: Path) -> str | None:
+def _upload_audio_to_r2(audio_path: Path, video_id: int) -> str | None:
     """Upload audio file to R2 and return public URL, or None if R2 not configured."""
     if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
         return None
     try:
-        key = f"audio/{audio_path.name}"
+        key = f"audio/video_{video_id}/{audio_path.name}"
         client = _r2_client()
         client.upload_file(str(audio_path), R2_BUCKET_NAME, key,
                            ExtraArgs={"ContentType": "audio/mpeg"})
@@ -273,18 +273,25 @@ def _log(video_id: int, msg: str):
 def _generate_talking_head(image_url: str, audio_url: str) -> str:
     """Use fal Hedra to generate a talking head video from portrait + audio."""
     import fal_client
-    result = fal_client.subscribe(
-        "fal-ai/hedra-character-3",
-        arguments={
-            "portrait_image_url": image_url,
-            "audio_url": audio_url,
-        },
-    )
-    video = result.get("video") or {}
-    url = video.get("url") if isinstance(video, dict) else str(video)
-    if not url:
-        raise RuntimeError(f"Hedra returned no video. Result: {result}")
-    return url
+    # Try known endpoint variants — fal app IDs can vary
+    for endpoint in ["fal-ai/hedra/character-3", "hedra/character-3", "fal-ai/hedra-character-3"]:
+        try:
+            result = fal_client.subscribe(
+                endpoint,
+                arguments={
+                    "portrait_image_url": image_url,
+                    "audio_url": audio_url,
+                },
+            )
+            video = result.get("video") or {}
+            url = video.get("url") if isinstance(video, dict) else str(video)
+            if url:
+                return url
+        except Exception as e:
+            if "not found" in str(e).lower() or "not exist" in str(e).lower():
+                continue
+            raise
+    raise RuntimeError("Hedra: no working endpoint found")
 
 
 def _generate_sadtalker(image_url: str, audio_url: str) -> str:
@@ -306,6 +313,29 @@ def _generate_sadtalker(image_url: str, audio_url: str) -> str:
     if not url:
         raise RuntimeError(f"SadTalker returned no video. Result: {result}")
     return url
+
+
+def _loop_video_to_duration(video_path: Path, target_dur: float, out_path: Path):
+    """Loop a short video clip until it reaches target_dur seconds."""
+    os.system(
+        f'ffmpeg -y -stream_loop -1 -i "{video_path}" '
+        f'-t {target_dur:.3f} -c copy "{out_path}" -loglevel error'
+    )
+
+
+def _upload_video_to_r2(video_path: Path, key: str) -> str | None:
+    """Upload a video to R2 and return its public URL."""
+    if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+        return None
+    try:
+        client = _r2_client()
+        client.upload_file(str(video_path), R2_BUCKET_NAME, key,
+                           ExtraArgs={"ContentType": "video/mp4"})
+        if R2_PUBLIC_URL:
+            return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+        return None
+    except Exception:
+        return None
 
 
 def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
@@ -414,7 +444,10 @@ def _run_generation(
             char_prefix = f"{character_description}, " if character_description else ""
             outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note     = f"background: {background}, " if background else ""
-            portrait_prompt = f"{shot_type}, {camera_dir}, {char_prefix}{outfit_note}{bg_note}portrait, {style_sfx}"
+            # For talking head, force direct eye contact and clean frontal framing
+            # so Hedra has the best possible portrait to work with
+            cam_note = "looking directly into the camera, direct eye contact, " if camera_dir == "To camera" else f"{camera_dir}, "
+            portrait_prompt = f"{shot_type}, {cam_note}{char_prefix}{outfit_note}{bg_note}sharp focus on face, {style_sfx}"
             _log(video_id, f"Portrait prompt: {portrait_prompt}")
 
             # Generate persona portrait image via LoRA, then immediately upload to R2
@@ -450,7 +483,7 @@ def _run_generation(
 
             final = out_dir / "final.mp4"
             if portrait_stable_url and has_audio:
-                audio_public_url = _upload_audio_to_r2(full_audio_path)
+                audio_public_url = _upload_audio_to_r2(full_audio_path, video_id)
                 _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
                     # Try Hedra Character-3 (portrait image → lip-synced talking head)
@@ -467,11 +500,20 @@ def _run_generation(
                             _log(video_id, f"SadTalker succeeded: {clip_url}")
                         except Exception as st_err:
                             _log(video_id, f"SadTalker failed: {st_err}")
-                            # Try LatentSync: generate a short video first, then lip-sync it
+                            # Try LatentSync: generate a short I2V clip, loop it to audio
+                            # length, upload to R2, then lip-sync the full-length clip
                             try:
-                                _log(video_id, "Trying I2V + LatentSync…")
+                                _log(video_id, "Trying I2V + loop + LatentSync…")
+                                audio_dur = _audio_duration(full_audio_path)
                                 raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
-                                clip_url = _generate_lipsync_on_video(raw_clip_url, audio_public_url)
+                                _download_url(raw_clip_url, out_dir / "portrait_raw.mp4")
+                                looped_path = out_dir / "portrait_looped.mp4"
+                                _loop_video_to_duration(out_dir / "portrait_raw.mp4", audio_dur, looped_path)
+                                # Upload looped clip to R2 so LatentSync can fetch it
+                                looped_r2_url = _upload_video_to_r2(looped_path, f"tmp/video_{video_id}/looped.mp4")
+                                if not looped_r2_url:
+                                    raise RuntimeError("Could not upload looped clip to R2")
+                                clip_url = _generate_lipsync_on_video(looped_r2_url, audio_public_url)
                                 _log(video_id, f"LatentSync succeeded: {clip_url}")
                             except Exception as ls_err:
                                 _log(video_id, f"LatentSync failed: {ls_err}")
