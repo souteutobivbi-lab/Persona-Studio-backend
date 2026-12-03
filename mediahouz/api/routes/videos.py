@@ -576,28 +576,56 @@ def _run_generation(
                 audio_public_url = _upload_audio_to_r2(full_audio_path, video_id)
                 _log(video_id, f"Audio public URL: {audio_public_url}")
                 if audio_public_url:
-                    # Chunked lip sync: split audio into 10s segments, apply
-                    # VEED Fabric (or Wav2Lip) to each with the SAME portrait
-                    # image — consistent face/outfit throughout, real lip sync
-                    # from start to finish, no looping, no freeze-framing.
+                    import fal_client as _fal
+                    clip_url = None
+
+                    # VEED Fabric 1.0 — direct replacement for Flashtalk:
+                    # portrait image + full audio → full-length lip-synced video, one call
                     try:
-                        _log(video_id, "Starting chunked lip sync (image-based)…")
-                        final = _lipsync_chunked_image(
-                            portrait_url=portrait_stable_url,
-                            portrait_r2_url=portrait_stable_url,
-                            full_audio_path=full_audio_path,
-                            out_dir=out_dir,
-                            video_id=video_id,
+                        _log(video_id, "Trying VEED Fabric 1.0…")
+                        result = _fal.subscribe(
+                            "veed/fabric-1.0",
+                            arguments={
+                                "image_url": portrait_stable_url,
+                                "audio_url": audio_public_url,
+                            },
                         )
-                        _log(video_id, f"Chunked lip sync done: {final}")
-                    except Exception as chunk_err:
-                        _log(video_id, f"Chunked lip sync failed: {chunk_err}")
-                        # Last resort: I2V + audio merge (no lip sync)
-                        _log(video_id, "Falling back to I2V + audio merge")
+                        _log(video_id, f"VEED Fabric raw result: {result}")
+                        clip_url = (result.get("video") or {}).get("url") or result.get("url") or result.get("video_url")
+                        if not clip_url:
+                            raise RuntimeError(f"No URL in result: {result}")
+                        _log(video_id, f"VEED Fabric succeeded: {clip_url}")
+                    except Exception as e:
+                        _log(video_id, f"VEED Fabric failed: {e}")
+
+                    # Fallback: Wav2Lip (image + audio)
+                    if not clip_url:
+                        try:
+                            _log(video_id, "Trying Wav2Lip…")
+                            result = _fal.subscribe(
+                                "fal-ai/wav2lip",
+                                arguments={"face_url": portrait_stable_url, "audio_url": audio_public_url},
+                            )
+                            _log(video_id, f"Wav2Lip raw result: {result}")
+                            clip_url = (result.get("video") or {}).get("url") or result.get("url")
+                            if not clip_url:
+                                raise RuntimeError(f"No URL in result: {result}")
+                            _log(video_id, f"Wav2Lip succeeded: {clip_url}")
+                        except Exception as e:
+                            _log(video_id, f"Wav2Lip failed: {e}")
+
+                    if clip_url:
+                        # Download result then extend to full audio duration
+                        # (freeze-frame if model returned shorter clip)
+                        lip_raw = out_dir / "lip_raw.mp4"
+                        _download_url(clip_url, lip_raw)
+                        _merge_av(lip_raw, full_audio_path, final)
+                    else:
+                        # Last resort: I2V + audio merge, no lip sync
+                        _log(video_id, "All lip sync failed — I2V + audio merge")
                         raw_clip = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
                         _download_url(raw_clip, out_dir / "portrait_raw.mp4")
                         _merge_av(out_dir / "portrait_raw.mp4", full_audio_path, final)
-                    # (final is already set to the correct output path)
                 else:
                     # No R2 public URL — animate + merge locally
                     _log(video_id, "No R2 public URL — using I2V + local audio merge")
@@ -889,6 +917,19 @@ def list_videos(user: User = Depends(get_current_user), session: Session = Depen
         }
         for v in videos
     ]
+
+
+@router.get("/latest/log")
+def latest_video_log(user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """Return generation log for the most recently created video."""
+    video = session.query(Video).filter(Video.user_id == user.id).order_by(Video.id.desc()).first()
+    if not video:
+        return {"log": "No videos found."}
+    log_path = OUTPUT_DIR / f"video_{video.id}" / "generation.log"
+    if not log_path.exists():
+        return {"log": f"Video {video.id} has no log yet.", "video_id": video.id}
+    lines = log_path.read_text().splitlines()
+    return {"video_id": video.id, "log": "\n".join(lines[-200:])}
 
 
 @router.get("/{video_id}/log")
