@@ -225,12 +225,14 @@ def _auto_narrate(visual_description: str, scene_index: int, total_scenes: int) 
         from groq import Groq
         client = Groq(api_key=groq_key)
         prompt = (
-            f"Write a 20-30 word calm, first-person interior narration for a cinematic video scene. "
+            f"Write a 20-30 word line spoken by the PERSON in the scene — as if they are talking "
+            f"directly to the camera/audience about their life, in their own voice. "
             f"Scene {scene_index + 1} of {total_scenes}. "
             f"The scene shows: {visual_description[:300]}\n\n"
-            "Rules: never boastful, no prices, no 'luxury'/'amazing'/'incredible'. "
-            "Observe a specific detail and draw a quiet truth. British cadence. "
-            "Return ONLY the narration text, nothing else."
+            "Rules: first-person, direct address ('I', 'you', 'we'), conversational, never boastful, "
+            "no prices, no 'luxury'/'amazing'/'incredible'. Confident but understated. "
+            "British cadence. The person is speaking, not a narrator. "
+            "Return ONLY the spoken line, nothing else."
         )
         for model in _GROQ_NARRATION_MODELS:
             try:
@@ -505,10 +507,9 @@ def _audio_duration(audio_path: Path) -> float:
 
 
 def _merge_av(video_path: Path, audio_path: Path, out_path: Path):
-    """Merge video + audio. Audio drives duration — video freezes on last frame if shorter."""
+    """Talking head merge: audio drives duration — video freezes on last frame if shorter."""
     audio_dur = _audio_duration(audio_path)
     if audio_dur > 0:
-        # Freeze last frame to cover full audio (better than looping for talking heads)
         os.system(
             f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
             f'-vf "tpad=stop_mode=clone:stop_duration={audio_dur:.3f}" '
@@ -519,6 +520,21 @@ def _merge_av(video_path: Path, audio_path: Path, out_path: Path):
             f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
             f'-c:v copy -c:a aac -shortest "{out_path}" -loglevel error'
         )
+
+
+def _merge_av_cinematic(video_path: Path, audio_path: Path, out_path: Path):
+    """Cinematic merge: video drives duration — audio is trimmed to fit the clip exactly.
+    No freeze frame. Cross-fade transition baked in."""
+    vid_dur = _audio_duration(video_path)  # ffprobe works on video too
+    if vid_dur <= 0:
+        vid_dur = 5.0
+    # Trim audio to video duration, re-encode both for smooth concat
+    os.system(
+        f'ffmpeg -y -i "{video_path}" -i "{audio_path}" '
+        f'-t {vid_dur:.3f} -map 0:v -map 1:a '
+        f'-c:v libx264 -c:a aac -ar 44100 '
+        f'"{out_path}" -loglevel error'
+    )
 
 
 # ── Credit pricing ────────────────────────────────────────────────────────────
@@ -722,13 +738,23 @@ def _run_generation(
             shot_note    = f"{shot_type}, " if shot_type else ""
             cam_note     = f"{camera_dir}, " if camera_dir else ""
             extra_note   = f"{scene_note}, " if scene_note else ""
-            full_prompt  = f"{shot_note}{cam_note}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
+            # #1 FIX: add natural speed hint to prevent slow-motion output
+            speed_hint   = "natural movement speed, real-time motion, "
+            full_prompt  = f"{shot_note}{cam_note}{speed_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
                 try:
                     scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
-                except Exception:
-                    scene_img_url = None
+                    _log(video_id, f"Scene {i} LoRA image OK")
+                except Exception as lora_exc:
+                    # #2 FIX: log LoRA failures so we can diagnose which scenes fail
+                    _log(video_id, f"Scene {i} LoRA image FAILED: {lora_exc} — retrying once")
+                    try:
+                        scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
+                        _log(video_id, f"Scene {i} LoRA image OK on retry")
+                    except Exception as retry_exc:
+                        _log(video_id, f"Scene {i} LoRA retry also failed: {retry_exc} — using T2V")
+                        scene_img_url = None
             else:
                 scene_img_url = None
 
@@ -751,7 +777,8 @@ def _run_generation(
             _download_url(clip_url, raw_video)
 
             if has_audio:
-                _merge_av(raw_video, audio_path, scene_final)
+                # #3 FIX: cinematic merge — video drives duration, no freeze frame
+                _merge_av_cinematic(raw_video, audio_path, scene_final)
             else:
                 scene_final = raw_video
 

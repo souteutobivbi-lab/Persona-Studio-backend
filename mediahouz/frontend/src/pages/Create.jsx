@@ -887,12 +887,30 @@ export default function Create() {
           <h2 className="create-ttl">Review script & settings</h2>
 
           <div className="form-group">
-            <label>Script ({scriptScenes.length} scenes)</label>
+            <label>Script ({scriptScenes.length} scenes) — click to edit voiceover</label>
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               {scriptScenes.map((sc, i) => (
-                <div key={i} className="scene-card card">
-                  <div className="scene-num">Scene {i + 1}</div>
-                  <div className="scene-prompt">{sc.visual_description || sc.visual_prompt || sc.prompt || JSON.stringify(sc)}</div>
+                <div key={i} className="scene-card card" style={{ padding:'14px 16px' }}>
+                  <div className="scene-num" style={{ marginBottom:6 }}>Scene {i + 1}</div>
+                  <div className="scene-prompt" style={{ marginBottom:10, fontSize:13, color:'var(--fg-muted)' }}>
+                    {sc.visual_description || sc.visual_prompt || sc.prompt || ''}
+                  </div>
+                  <div style={{ borderTop:'1px solid var(--border)', paddingTop:10 }}>
+                    <label style={{ fontSize:11, fontWeight:600, color:'var(--fg-muted)', textTransform:'uppercase', letterSpacing:'0.05em', display:'block', marginBottom:4 }}>
+                      Voiceover / script line
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={sc.voiceover_text || sc.narration || ''}
+                      placeholder="No voiceover yet — will auto-generate, or type your own…"
+                      onChange={e => {
+                        const updated = [...scriptScenes]
+                        updated[i] = { ...updated[i], voiceover_text: e.target.value, narration: e.target.value }
+                        setScriptScenes(updated)
+                      }}
+                      style={{ width:'100%', fontSize:13, lineHeight:1.5, resize:'vertical', boxSizing:'border-box' }}
+                    />
+                  </div>
                 </div>
               ))}
             </div>

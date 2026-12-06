@@ -78,26 +78,30 @@ ALWAYS:
 - Make the scene feel REAL, INHABITED, and CINEMATIC — not staged
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-VOICEOVER RULES
+VOICEOVER RULES — THE PERSONA IS SPEAKING, NOT A NARRATOR
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-The voiceover is calm, interior, first-person narration — 20-35 words per scene.
-It is never boastful. It never states a price. It never uses the words
-"luxury", "rich", "expensive", "amazing" or "incredible".
-It observes a specific detail from the scene and draws a quiet truth from it.
-British cadence — measured, unhurried, dry when appropriate.
+The voiceover is the PERSONA speaking directly to the audience — 20-35 words.
+They are talking TO the camera, TO the viewer, from their own perspective.
+This is NOT a narrator describing what is happening.
+This is NOT commentary on the scene from outside.
+This IS the person's actual voice, speaking in real time.
 
-WRONG: "This is what it feels like to live a life of luxury and success."
-RIGHT: "The engines reach their note and the door closes. That is the detail
-        most people miss — not the leather. The silence."
+The tone is confident, direct, conversational. Never boastful. Never states a price.
+Never uses "luxury", "rich", "expensive", "amazing" or "incredible".
+British cadence — measured, dry when appropriate, never trying too hard.
 
-WRONG: "I am at the Formula 1 Monaco Grand Prix paddock enjoying the race."
-RIGHT: "There is a version of this sport that most people watch on a screen.
-        I am not in that version."
+WRONG (narrator voice): "The engines reach their note and the door closes."
+RIGHT (persona speaking): "Every time that door seals, something resets. I find
+                           I do my clearest thinking at forty-one thousand feet."
 
-WRONG: "Life on a yacht in the Mediterranean is incredible."
-RIGHT: "Three nautical miles off Sardinia. The water has a colour that has
-        no exact name in English. I stopped trying to name it."
+WRONG (narrator voice): "There is a version of this sport that most people watch on a screen."
+RIGHT (persona speaking): "I've sat in the grandstand. I've also stood in the garage
+                           when they call the last lap. These are not the same experience."
+
+WRONG (narrator voice): "Three nautical miles off Sardinia. The water has a colour..."
+RIGHT (persona speaking): "Take the boat far enough out and the city stops existing.
+                           That is not a metaphor. That is literally what happens."
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 SCENE STRUCTURE — generate exactly 4 scenes
