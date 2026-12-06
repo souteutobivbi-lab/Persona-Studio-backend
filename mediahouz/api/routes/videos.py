@@ -147,10 +147,12 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     }
     endpoint = model_map.get(model, "luma/agent/ray/v3.2/image-to-video")
 
+    # API only accepts "5s" or "10s" — round to nearest valid value
+    duration_str = "10s" if int(duration) >= 8 else "5s"
     result = _fal_post(endpoint, {
         "image_url": image_url,
         "prompt": prompt,
-        "duration": f"{duration}s",
+        "duration": duration_str,
         "aspect_ratio": aspect_ratio,
     }, timeout=360)
 
@@ -176,9 +178,11 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
     }
     endpoint = model_map.get(model, "luma/agent/ray/v3.2/text-to-video")
 
+    # API only accepts "5s" or "10s" — round to nearest valid value
+    duration_str = "10s" if int(duration) >= 8 else "5s"
     result = _fal_post(endpoint, {
         "prompt": prompt,
-        "duration": f"{duration}s",
+        "duration": duration_str,
         "aspect_ratio": aspect_ratio,
     }, timeout=360)
 

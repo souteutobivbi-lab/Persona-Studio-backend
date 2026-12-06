@@ -232,7 +232,7 @@ def write_lifestyle_script(
 
     for i, s in enumerate(scenes):
         s["index"]    = i
-        s["duration"] = max(5, min(6, int(s.get("duration", 5))))
+        s["duration"] = 5  # API only accepts 5s or 10s; 5s per scene is correct
         s.setdefault("camera_move",    "tracking shot")
         s.setdefault("mood",           "dramatic")
         s.setdefault("scene_location", "")
