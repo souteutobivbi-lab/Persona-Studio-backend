@@ -91,6 +91,10 @@ export default function Create() {
   const [cloning, setCloning]               = useState(false)
   const [customVoices, setCustomVoices]     = useState([])
 
+  // Cinematic voiceover
+  const [cinematicVoiceover, setCinematicVoiceover] = useState(false)
+  const [cinematicVoiceId, setCinematicVoiceId]     = useState('')
+
   const [personas, setPersonas]       = useState([])
   const [skillSheets, setSkillSheets] = useState([])
   const [models, setModels]           = useState([])
@@ -198,9 +202,10 @@ export default function Create() {
         character_description: selectedCharLine || undefined,
         scenes: isTalkingHead ? [] : scriptScenes,
         script_text: chosenScriptText,
-        voice_id: voiceId || undefined,
+        voice_id: isTalkingHead ? (voiceId || undefined) : (cinematicVoiceId || voiceId || undefined),
         voice_audio_url: voiceAudioUrl || undefined,
         mode,
+        voiceover_enabled: isTalkingHead ? true : cinematicVoiceover,
         // Talking-head shot direction
         shot_setup: isTalkingHead ? shotSetup : undefined,
         wardrobe:   isTalkingHead ? (wardrobe || undefined) : undefined,
@@ -911,6 +916,37 @@ export default function Create() {
                 <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>{r}</button>
               ))}
             </div>
+          </div>
+
+          {/* ── Cinematic voiceover toggle ── */}
+          <div className="form-group">
+            <label style={{ display:'flex', alignItems:'center', gap:10, cursor:'pointer' }}>
+              <input
+                type="checkbox"
+                checked={cinematicVoiceover}
+                onChange={e => setCinematicVoiceover(e.target.checked)}
+                style={{ width:18, height:18, cursor:'pointer' }}
+              />
+              <span>Add voiceover narration</span>
+            </label>
+            {cinematicVoiceover && (
+              <div style={{ marginTop:10 }}>
+                <label style={{ fontSize:13, color:'var(--fg-muted)', display:'block', marginBottom:6 }}>Voice</label>
+                <select
+                  value={cinematicVoiceId}
+                  onChange={e => setCinematicVoiceId(e.target.value)}
+                  style={{ width:'100%' }}
+                >
+                  <option value="">— Auto (default voice) —</option>
+                  {[...voices, ...customVoices].map(v => (
+                    <option key={v.voice_id} value={v.voice_id}>{v.name}</option>
+                  ))}
+                </select>
+                <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:6 }}>
+                  Narration is auto-generated from each scene if not already in the script.
+                </div>
+              </div>
+            )}
           </div>
 
           {estimate && (

@@ -206,6 +206,47 @@ def _download_url(url: str, dest: Path):
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_KEY", os.getenv("ELEVENLABS_API_KEY", ""))
 DEFAULT_VOICE_ID   = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")  # Rachel
 
+# Groq models tried in order for auto-narration
+_GROQ_NARRATION_MODELS = [
+    "openai/gpt-oss-120b",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.1-70b-versatile",
+    "gemma2-9b-it",
+]
+
+
+def _auto_narrate(visual_description: str, scene_index: int, total_scenes: int) -> str:
+    """Generate a 20-30 word calm first-person narration from a visual description."""
+    groq_key = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
+    if not groq_key or not visual_description:
+        return ""
+    try:
+        from groq import Groq
+        client = Groq(api_key=groq_key)
+        prompt = (
+            f"Write a 20-30 word calm, first-person interior narration for a cinematic video scene. "
+            f"Scene {scene_index + 1} of {total_scenes}. "
+            f"The scene shows: {visual_description[:300]}\n\n"
+            "Rules: never boastful, no prices, no 'luxury'/'amazing'/'incredible'. "
+            "Observe a specific detail and draw a quiet truth. British cadence. "
+            "Return ONLY the narration text, nothing else."
+        )
+        for model in _GROQ_NARRATION_MODELS:
+            try:
+                resp = client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.8,
+                    max_tokens=100,
+                )
+                return resp.choices[0].message.content.strip()
+            except Exception:
+                continue
+    except Exception as e:
+        print(f"[auto_narrate] failed: {e}", flush=True)
+    return ""
+
 
 def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
     """Generate TTS audio for a scene. Returns True if successful."""
@@ -503,6 +544,7 @@ def _run_generation(
     voice_id: str,                # ElevenLabs voice id
     character_description: str,   # trigger token + physical description for prompt prefix
     mode: str = "",               # "talking_head" enables lip sync pipeline
+    voiceover_enabled: bool = True,  # cinematic: generate TTS narration per scene
 ):
     from sqlmodel import Session as _Sess
     from ..db import engine
@@ -690,9 +732,15 @@ def _run_generation(
             else:
                 scene_img_url = None
 
+            # Auto-generate narration if voiceover is on but scene has none
+            if voiceover_enabled and not voiceover:
+                voiceover = _auto_narrate(visual_desc, i, len(scenes))
+                if voiceover:
+                    _log(video_id, f"Scene {i} auto-narration: {voiceover[:80]}…")
+
             audio_path  = out_dir / f"scene_{i}_audio.mp3"
             scene_final = out_dir / f"scene_{i}.mp4"
-            has_audio   = voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
+            has_audio   = voiceover_enabled and voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
             raw_video   = out_dir / f"scene_{i}_raw.mp4"
 
             if scene_img_url:
@@ -763,6 +811,7 @@ class GenerateRequest(BaseModel):
     script_text:          Optional[str]  = None   # full chosen script (talking head)
     voice_id:             Optional[str]  = None   # ElevenLabs voice override
     mode:                 Optional[str]  = None
+    voiceover_enabled:    bool           = True   # cinematic: generate TTS narration per scene
 
 
 @router.post("")
@@ -889,6 +938,7 @@ def start_generation(
             video.id, scenes, body.model, body.aspect_ratio,
             lora_style, lora_weights_url, voice_id, character_description,
             body.mode or "",
+            body.voiceover_enabled,
         ),
         daemon=True,
     )
