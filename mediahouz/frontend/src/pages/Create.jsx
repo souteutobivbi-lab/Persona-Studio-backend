@@ -21,10 +21,18 @@ const CAMERA_DIRS  = ['To camera', '3/4 angle', 'Side profile', 'Away from camer
 const DEFAULT_SHOT = { shot_type: 'Medium shot', camera_dir: 'To camera', note: '' }
 
 const WARDROBE_PRESETS = [
-  'All-black power look — fitted blazer, tailored trousers',
-  'Smart casual — neutral linen shirt, clean chinos',
-  'Bold & expressive — statement colour blouse, minimal accessories',
-  'Elevated streetwear — oversized jacket, crisp white tee',
+  'All-black power look — sharp fitted blazer with structured shoulders, slim tailored trousers with a clean break, matte black leather belt, minimalist watch, polished oxford shoes, immaculate grooming, commanding and authoritative',
+  'Smart casual sophistication — premium neutral linen shirt with rolled sleeves, well-fitted clean chinos in stone or navy, leather loafers, simple silver watch, effortlessly polished without trying too hard',
+  'Bold & expressive — rich jewel-tone blouse in emerald or cobalt, statement gold earrings, sleek high-waist trousers, block-heel mules, minimal other accessories to let the colour lead, confident and vibrant',
+  'Elevated streetwear — oversized premium jacket in camel or slate grey, crisp white fitted tee underneath, straight-leg dark denim, clean white trainers, subtle layered chain necklace, contemporary and cool',
+  'Business formal — impeccably tailored charcoal or navy suit, crisp white poplin shirt, silk tie in a complementary tone, polished black cap-toe shoes, pocket square, authoritative and boardroom-ready',
+  'Creative professional — structured turtleneck in black or deep burgundy, well-cut wide-leg trousers, chunky minimalist jewellery, clean leather ankle boots, artistic and intellectually confident',
+  'Luxe athleisure — fitted high-performance top in deep olive or black, tailored jogger trousers with a clean silhouette, premium trainers, sleek minimal watch, effortlessly active and aspirational',
+  'Editorial monochrome — head-to-toe ivory or cream, oversized structured blazer over a fitted turtleneck, straight-leg trousers, beige loafers, one statement accessory, fashion-forward and bold',
+  'Smart feminine — silk or satin blouse in blush or champagne, tailored pencil skirt or wide-leg trousers, delicate gold jewellery, block-heeled court shoes, polished and elegantly professional',
+  'Urban explorer — well-fitted cargo trousers in olive or charcoal, clean fitted crewneck in white or grey marl, leather crossbody bag visible at frame edge, clean boots, modern and grounded',
+  'Founder casual — premium unbranded hoodie in charcoal or navy, clean slim-fit dark jeans, minimalist leather trainers, no jewellery, stripped-back Silicon Valley aesthetic, approachable authority',
+  'Vintage luxury — tailored camel overcoat worn open over a cream silk blouse, dark fitted trousers, brown leather belt and shoes, gold vintage-style watch, timeless and aspirational',
 ]
 const BACKGROUND_PRESETS = [
   'Warm evening podcast studio — dark walnut desk with subtle wood grain texture, professional podcast microphone on a heavy-duty boom arm angled in from the right at jaw level, acoustic foam panels on the rear wall in dark charcoal, soft warm amber key light from the left casting gentle shadows, complementary fill light from the right at lower intensity, deep bokeh background with out-of-focus bookshelves and warm Edison bulb glow, shallow depth of field with sharp focus on subject face and upper body, intimate creator setup with professional broadcast aesthetic, subject seated upright facing directly into camera, slight downward camera angle at eye level, cinematic colour grade with warm golden-brown tones, rich shadows, subtle lens flare from the key light, 35mm cinematic look, ultra-realistic studio photography quality',
@@ -72,6 +80,8 @@ export default function Create() {
   const [shotSetup, setShotSetup]           = useState(defaultShots(4))
   const [wardrobe, setWardrobe]             = useState('')
   const [background, setBackground]         = useState('')
+  const [wardrobeOffset, setWardrobeOffset] = useState(0)
+  const [bgOffset, setBgOffset]             = useState(0)
   const [ttsAudioUrl, setTtsAudioUrl]       = useState(null)  // blob URL of generated voiceover
   const [ttsGenerating, setTtsGenerating]   = useState(false)
   const [ttsAudioEl, setTtsAudioEl]         = useState(null)
@@ -717,9 +727,15 @@ export default function Create() {
 
           {/* Wardrobe presets */}
           <div className="form-group">
-            <label>Wardrobe</label>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+              <label style={{ marginBottom:0 }}>Wardrobe</label>
+              <button
+                onClick={() => setWardrobeOffset(o => (o + 4) % WARDROBE_PRESETS.length)}
+                style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'3px 12px', fontSize:12, cursor:'pointer', color:'var(--fg-muted)', display:'flex', alignItems:'center', gap:4 }}
+              >↻ More styles</button>
+            </div>
             <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
-              {WARDROBE_PRESETS.map(w => (
+              {Array.from({ length: 4 }, (_, i) => WARDROBE_PRESETS[(wardrobeOffset + i) % WARDROBE_PRESETS.length]).map(w => (
                 <button
                   key={w}
                   onClick={() => setWardrobe(wardrobe === w ? '' : w)}
@@ -729,7 +745,7 @@ export default function Create() {
                     background: wardrobe === w ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'var(--bg-hover)',
                     cursor:'pointer', fontSize:13, color:'var(--fg)', lineHeight:1.4,
                   }}
-                >{w}</button>
+                >{w.split(' — ')[0]}<span style={{ color:'var(--fg-muted)', fontWeight:400 }}>{w.includes(' — ') ? ' — ' + w.split(' — ').slice(1).join(' — ') : ''}</span></button>
               ))}
             </div>
             <input
@@ -741,9 +757,15 @@ export default function Create() {
 
           {/* Background presets */}
           <div className="form-group">
-            <label>Background / setting</label>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:8 }}>
+              <label style={{ marginBottom:0 }}>Background / setting</label>
+              <button
+                onClick={() => setBgOffset(o => (o + 4) % BACKGROUND_PRESETS.length)}
+                style={{ background:'none', border:'1px solid var(--border)', borderRadius:100, padding:'3px 12px', fontSize:12, cursor:'pointer', color:'var(--fg-muted)', display:'flex', alignItems:'center', gap:4 }}
+              >↻ More scenes</button>
+            </div>
             <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:10 }}>
-              {BACKGROUND_PRESETS.map(b => (
+              {Array.from({ length: 4 }, (_, i) => BACKGROUND_PRESETS[(bgOffset + i) % BACKGROUND_PRESETS.length]).map(b => (
                 <button
                   key={b}
                   onClick={() => setBackground(background === b ? '' : b)}
@@ -753,7 +775,7 @@ export default function Create() {
                     background: background === b ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'var(--bg-hover)',
                     cursor:'pointer', fontSize:13, color:'var(--fg)', lineHeight:1.4,
                   }}
-                >{b}</button>
+                >{b.split(' — ')[0]}<span style={{ color:'var(--fg-muted)', fontWeight:400 }}>{b.includes(' — ') ? ' — ' + b.split(' — ').slice(1).join(' — ').substring(0, 80) + '…' : ''}</span></button>
               ))}
             </div>
             <input
