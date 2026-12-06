@@ -15,7 +15,7 @@ from typing import List, Dict, Any
 from groq import Groq
 
 GROQ_KEY   = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
-GROQ_MODEL = "llama-3.3-70b-versatile"  # follows complex instructions reliably
+GROQ_MODEL = "llama3-70b-8192"  # universally available on Groq
 
 SYSTEM_PROMPT = """You are a world-class cinematic director creating luxury lifestyle videos
 for Instagram Reels, TikTok and YouTube Shorts. These are NOT property videos.
