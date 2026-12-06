@@ -41,41 +41,46 @@ Each scene object has EXACTLY these keys:
   "scene_location"  : one line naming the location (e.g. "Private jet interior, 41,000 feet")
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-HOW TO WRITE A VISUAL PROMPT FOR THIS PERSONA
+HOW TO WRITE A VISUAL PROMPT — FACING CAMERA, TALKING
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-The persona is ALWAYS IN FRAME and ALWAYS IN MOTION or at rest in the scene.
-Describe exactly what the camera sees — where the person is, what they are doing,
-what surrounds them, and how the camera moves in relation to them.
+THE PERSONA IS ALWAYS FACING THE CAMERA AND TALKING.
+This is not a cinematic B-roll shot. This is not a walking shot.
+This is the persona speaking DIRECTLY TO THE VIEWER — like a creator
+filming themselves on location: in the jet, at the paddock, on the yacht.
 
-WRONG: "A private jet interior with leather seats and wood panelling."
-RIGHT: "A well-dressed man in a dark bespoke suit reclines in a cream leather
-        Gulfstream seat, one hand resting on the armrest, the other holding a
-        crystal glass, oval window beside him showing a white cloud layer far
-        below at 41,000 feet, golden cabin lighting warm against the walnut
-        veneer, camera tracks slowly past him from front to profile."
+The visual_prompt describes a PORTRAIT SHOT where:
+- The persona faces DIRECTLY into the lens
+- Shot type is MEDIUM SHOT (chest up) or CLOSE-UP (shoulders up)
+- The persona looks like they are mid-sentence, talking to camera
+- The BACKGROUND shows the luxury environment, softly blurred behind them
+- The background is recognisable but not the subject — the FACE is the subject
 
-WRONG: "Formula 1 paddock with race cars."
-RIGHT: "A composed man in a tailored dark jacket walks slowly through the
-        Formula 1 paddock, mechanics in team livery moving purposefully behind him,
-        a carbon-fibre race car at the edge of frame, the camera tracks at his
-        shoulder level as he moves, blurred team garage visible through glass behind,
-        the controlled intensity of race day surrounding him without touching him."
+WRONG: "Camera tracks a man walking through the F1 paddock"
+RIGHT: "Medium shot portrait, a sharply dressed man faces directly into camera,
+        eyes on lens, natural mid-sentence expression, Formula 1 paddock behind him,
+        race cars and team garages softly blurred in the background, shallow depth
+        of field, golden afternoon light on his face, 35mm cinematic portrait"
 
-WRONG: "Luxury yacht at sea."
-RIGHT: "A man stands alone at the stern railing of a 55-metre superyacht, hands
-        resting lightly on the polished steel rail, the open Mediterranean behind him,
-        deep cobalt water stretching to the horizon, wake of the vessel curving away
-        below, camera pulls back slowly to reveal the full scale of the deck behind him,
-        golden afternoon light catching the edge of his profile."
+WRONG: "A man stands at the yacht railing looking at the sea"
+RIGHT: "Close-up portrait, a well-dressed man faces camera on the deck of a
+        superyacht, eyes direct into lens, slight wind in his clothing, the open
+        Mediterranean sea blurred behind him, golden hour light catching his face,
+        photorealistic, 35mm prime lens, talking to camera"
 
-ALWAYS:
-- Begin the prompt by describing the PERSONA'S POSITION and WHAT THEY ARE DOING
-- Describe the environment AROUND them in physical, visual terms
-- Name the CAMERA MOVEMENT in relation to the person
-- Include LIGHT hitting them and the environment
-- Include at least one BACKGROUND DETAIL that places the scene unmistakably
-- Make the scene feel REAL, INHABITED, and CINEMATIC — not staged
+WRONG: "Private jet cabin interior with leather seats"
+RIGHT: "Medium portrait shot, a man in a dark bespoke suit sits facing camera
+        in a Gulfstream private jet seat, oval cabin window behind him showing
+        clouds below at altitude, cream leather and walnut veneer softly blurred,
+        warm golden cabin light on his face, eyes directly into lens, talking"
+
+ALWAYS in every visual_prompt:
+- Shot type: "medium shot portrait" or "close-up portrait"
+- Eyes: "facing directly into camera" or "eyes on lens"
+- Expression: "mid-sentence", "talking to camera", "natural expression"
+- Background: the luxury setting, described as "softly blurred behind him"
+- Light: describe the specific light source hitting the face
+- Include: "35mm cinematic portrait, photorealistic, shallow depth of field"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 VOICEOVER RULES — THE PERSONA IS SPEAKING, NOT A NARRATOR
@@ -107,29 +112,27 @@ RIGHT (persona speaking): "Take the boat far enough out and the city stops exist
 SCENE STRUCTURE — generate exactly 4 scenes
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Scene 0 — THE ARRIVAL OR DEPARTURE:
-  The persona is in motion — boarding or descending from a private jet,
-  stepping from a helicopter, arriving at a grand entrance, walking toward
-  a yacht. A moment of transition that opens the video with scale and energy.
-  Camera is wide, then tightens on the person as they move.
+Scene 0 — OPENING LOCATION (facing camera):
+  The persona faces camera from a dramatic opening location — in front of a
+  private jet on the tarmac, on a helicopter pad, at the entrance to the estate.
+  Medium portrait shot. Luxury background blurred behind them.
+  They are speaking the opening line of the video.
 
-Scene 1 — THE ENVIRONMENT:
-  The persona is present in a spectacular environment — the F1 paddock,
-  the yacht deck at sea, the estate grounds, a Michelin restaurant.
-  They are still or moving slowly — absorbing the world around them.
-  Camera follows at a respectful distance, letting the environment do the work.
+Scene 1 — MAIN ENVIRONMENT (facing camera):
+  The persona faces camera from their main world — F1 paddock, superyacht deck,
+  Michelin restaurant, estate terrace.
+  Close-up or medium portrait. Background softly blurred but unmistakable.
+  They are speaking mid-way through the video.
 
-Scene 2 — THE INTIMATE DETAIL:
-  A close or medium shot. The persona in a private moment — in the jet
-  with a glass of wine, at a restaurant table, standing at the
-  penthouse railing at night, seated in the estate library.
-  Camera is close. The scale of the life is implied, not shown.
+Scene 2 — INTIMATE SETTING (facing camera):
+  The persona faces camera from a private, interior setting — inside the jet,
+  in the penthouse, in a Michelin dining room, in the estate library.
+  Close portrait. Warm, intimate light. The most personal line of the video.
 
-Scene 3 — THE CINEMATIC CLOSE:
-  An epic, wide or dramatic shot that closes the video with power.
-  The persona small against something enormous — the ocean, a city at night,
-  a mountain skyline, a racetrack at speed. A final image that lands.
-  Camera pulls back or holds wide. Voiceover delivers the closing line.
+Scene 3 — CLOSING SHOT (facing camera):
+  The persona faces camera from a powerful final location — yacht at sea,
+  hilltop at golden hour, racetrack at speed, rooftop at night.
+  Medium or close shot. The final line lands with quiet confidence.
 
 RULES:
 - All 4 scenes must show DIFFERENT locations and activities

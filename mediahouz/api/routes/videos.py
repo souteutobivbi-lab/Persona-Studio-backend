@@ -718,6 +718,127 @@ def _run_generation(
                     credits_used=_credit_cost(model, 1, total_secs))
             return
 
+        # ── Lifestyle multi-scene VEED Fabric pipeline ────────────────────────
+        # Detected when scenes carry "scene_location" (set by lifestyle_script_writer)
+        is_lifestyle = any("scene_location" in s for s in scenes)
+        if is_lifestyle and lora_weights_url:
+            import fal_client as _fal
+            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes, VEED Fabric per scene")
+            scene_clips = []
+
+            for i, scene in enumerate(scenes):
+                progress = 10 + int(80 * i / len(scenes))
+                _update(current_scene=i, progress=progress)
+
+                voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
+                visual_desc = scene.get("visual_description") or scene.get("visual_prompt") or ""
+                scene_loc   = scene.get("scene_location", "")
+                _log(video_id, f"Lifestyle scene {i}: {scene_loc!r}")
+
+                if not voiceover:
+                    voiceover = _auto_narrate(visual_desc, i, len(scenes))
+
+                # 1. Generate facing-camera portrait in this luxury setting
+                portrait_prompt = (
+                    f"{character_description}, facing directly into camera, medium shot from chest up, "
+                    f"eyes on lens, natural expression mid-sentence, talking to camera, "
+                    f"{visual_desc}, shallow depth of field, background softly blurred but recognisable, "
+                    f"35mm cinematic portrait, photorealistic, {style_sfx}"
+                )
+                try:
+                    scene_img_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
+                    _log(video_id, f"Scene {i} LoRA portrait OK")
+                except Exception as e1:
+                    _log(video_id, f"Scene {i} LoRA portrait failed: {e1} — retrying")
+                    try:
+                        scene_img_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
+                    except Exception as e2:
+                        _log(video_id, f"Scene {i} LoRA retry failed: {e2} — skipping scene")
+                        continue
+
+                # 2. Generate voiceover audio for this scene
+                audio_path = out_dir / f"lifestyle_{i}_audio.mp3"
+                if not voiceover or not _generate_voiceover(voiceover, voice_id, audio_path):
+                    _log(video_id, f"Scene {i} no audio — skipping")
+                    continue
+
+                # 3. Upload both to public URLs for VEED Fabric
+                r2_img_key = f"videos/video_{video_id}/scene_{i}_portrait.jpg"
+                try:
+                    r2_client = _r2_client()
+                    import urllib.request as _ur
+                    tmp_img = out_dir / f"scene_{i}_portrait.jpg"
+                    _ur.urlretrieve(scene_img_url, tmp_img)
+                    r2_client.upload_file(str(tmp_img), R2_BUCKET_NAME, r2_img_key,
+                                          ExtraArgs={"ContentType": "image/jpeg"})
+                    public_img = f"{R2_PUBLIC_URL.rstrip('/')}/{r2_img_key}"
+                except Exception as e:
+                    _log(video_id, f"Scene {i} R2 image upload failed: {e} — using fal URL")
+                    public_img = scene_img_url
+
+                public_audio = _upload_audio_to_r2(audio_path, f"{video_id}_s{i}")
+                if not public_audio:
+                    _log(video_id, f"Scene {i} audio R2 upload failed — skipping")
+                    continue
+
+                # 4. VEED Fabric lip sync: portrait image + scene audio → talking clip
+                clip_url = None
+                try:
+                    result = _fal.subscribe("veed/fabric-1.0", arguments={
+                        "image_url": public_img,
+                        "audio_url": public_audio,
+                        "resolution": "720p",
+                    })
+                    clip_url = (result.get("video") or {}).get("url") or result.get("url") or result.get("video_url")
+                    _log(video_id, f"Scene {i} VEED Fabric OK: {clip_url}")
+                except Exception as e:
+                    _log(video_id, f"Scene {i} VEED Fabric failed: {e} — trying Wav2Lip")
+
+                if not clip_url:
+                    try:
+                        result = _fal.subscribe("fal-ai/wav2lip", arguments={
+                            "face_image_url": public_img,
+                            "audio_url": public_audio,
+                        })
+                        clip_url = (result.get("video") or {}).get("url") or result.get("url")
+                        _log(video_id, f"Scene {i} Wav2Lip OK: {clip_url}")
+                    except Exception as e:
+                        _log(video_id, f"Scene {i} Wav2Lip failed: {e}")
+
+                if not clip_url:
+                    _log(video_id, f"Scene {i} all lip sync failed — skipping scene")
+                    continue
+
+                clip_path = out_dir / f"lifestyle_scene_{i}.mp4"
+                _download_url(clip_url, clip_path)
+                # Re-encode for consistent concat
+                reenc = out_dir / f"lifestyle_scene_{i}_reenc.mp4"
+                os.system(f'ffmpeg -y -i "{clip_path}" -c:v libx264 -c:a aac -ar 44100 "{reenc}" -loglevel error')
+                scene_clips.append(str(reenc if reenc.exists() else clip_path))
+
+            if not scene_clips:
+                raise RuntimeError("Lifestyle pipeline: no scenes produced")
+
+            # 5. Concatenate all scene clips
+            final = out_dir / "final.mp4"
+            if len(scene_clips) == 1:
+                os.rename(scene_clips[0], final)
+            else:
+                concat_file = out_dir / "lifestyle_concat.txt"
+                concat_file.write_text("\n".join(f"file '{p}'" for p in scene_clips))
+                os.system(f'ffmpeg -y -f concat -safe 0 -i "{concat_file}" -c copy "{final}" -loglevel error')
+
+            total_secs = int(_audio_duration(final)) or (5 * len(scene_clips))
+            r2_key = f"videos/video_{video_id}/final.mp4"
+            try:
+                public_url = _upload_to_r2(final, r2_key)
+            except Exception:
+                public_url = str(final)
+            _update(status="done", progress=100, output_path=public_url,
+                    duration_sec=total_secs, finished_at=datetime.utcnow(),
+                    credits_used=_credit_cost(model, len(scene_clips), 5))
+            return
+
         # ── Standard multi-scene pipeline ─────────────────────────────────────
         for i, scene in enumerate(scenes):
             progress = 10 + int(75 * i / len(scenes))
