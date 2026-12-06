@@ -15,7 +15,7 @@ from typing import List, Dict, Any
 from groq import Groq
 
 GROQ_KEY   = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
-GROQ_MODEL = "openai/gpt-oss-120b"
+GROQ_MODEL = "llama-3.3-70b-versatile"  # follows complex instructions reliably
 
 SYSTEM_PROMPT = """You are a world-class cinematic director creating luxury lifestyle videos
 for Instagram Reels, TikTok and YouTube Shorts. These are NOT property videos.
@@ -153,20 +153,25 @@ def write_lifestyle_script(
     )
 
     user_msg = (
-        "Read this skill sheet completely. Generate exactly 4 scene objects "
-        "with index 0, 1, 2, 3. The persona must be PHYSICALLY PRESENT and ACTIVE "
-        "in every scene — this is not a property video, it is a lifestyle video "
-        "following a real person through their world.\n\n"
+        "THIS IS A LIFESTYLE VIDEO OF A REAL PERSON — NOT A PROPERTY TOUR.\n\n"
+        "Generate exactly 4 scene objects with index 0, 1, 2, 3.\n\n"
+        "⚠️  MANDATORY: Every single visual_prompt MUST begin with the PERSON.\n"
+        "   Start each visual_prompt with the person's position and action:\n"
+        "   'A well-dressed man in a dark bespoke suit [does something]...'\n"
+        "   NEVER start with a camera move. NEVER start with an environment description.\n"
+        "   The person comes FIRST. Always. The environment is described AROUND them.\n\n"
+        "   BAD (rejected): 'Camera glides along the promenade past supercars...'\n"
+        "   GOOD (required): 'A composed man in a dark suit walks unhurried along the\n"
+        "                     Monaco promenade, supercars parked behind him, the camera\n"
+        "                     tracking at his shoulder as he moves toward the yacht...'\n\n"
         + situation_instruction + "\n\n"
-        "CRITICAL RULES:\n"
-        "1. Each visual_prompt must begin by describing where the PERSONA is "
-        "   and what they are DOING before describing the environment.\n"
-        "2. The voiceover_text must be 20-35 words, calm, interior, first-person, "
-        "   and must NEVER state a price or use 'luxury', 'rich', 'expensive'.\n"
-        "3. All 4 scenes must be in completely different locations.\n"
-        "4. The 4 voiceovers should feel like connected chapters of one story.\n\n"
-        "Return ONLY the JSON array of 4 objects. No thinking. No explanation. "
-        "No markdown fences.\n\n"
+        "RULES:\n"
+        "1. visual_prompt MUST begin with the PERSON — their clothing, position, action.\n"
+        "2. The person must appear as a physical presence in EVERY scene.\n"
+        "3. voiceover_text: 20-35 words, calm, first-person, never states a price.\n"
+        "4. All 4 scenes must be different locations from the skill sheet.\n"
+        "5. The 4 voiceovers tell one coherent story.\n\n"
+        "Return ONLY the JSON array. No thinking tags. No markdown. No explanation.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
 
@@ -192,6 +197,20 @@ def write_lifestyle_script(
     scenes: List[Dict[str, Any]] = json.loads(raw)
     scenes = [s for s in scenes if isinstance(s, dict)]
 
+    # Persona anchors — injected if model forgets to include the person
+    PERSONA_ANCHORS = [
+        "A well-dressed man in a dark bespoke suit",
+        "A composed, well-dressed man",
+        "A man in a tailored dark jacket",
+        "A sharply dressed man",
+    ]
+    LOCATION_ANCHORS = [
+        "steps from a private jet onto the tarmac",
+        "walks slowly through the space, unhurried, at ease",
+        "stands at the edge, one hand resting lightly on the rail",
+        "moves through the scene with quiet authority, the camera tracking at shoulder level",
+    ]
+
     for i, s in enumerate(scenes):
         s["index"]    = i
         s["duration"] = max(5, min(6, int(s.get("duration", 5))))
@@ -199,6 +218,19 @@ def write_lifestyle_script(
         s.setdefault("mood",           "dramatic")
         s.setdefault("scene_location", "")
         s.setdefault("voiceover_text", "")
+
+        # ── Person-presence guard ─────────────────────────────────────────────
+        # If the model generated a property description with no person, prepend one.
+        vp = s.get("visual_prompt", "")
+        person_words = ["man", "woman", "person", "figure", "he ", "she ", "their ", "his ", "her "]
+        has_person = any(w in vp.lower() for w in person_words)
+        if not has_person and vp:
+            anchor = PERSONA_ANCHORS[i % len(PERSONA_ANCHORS)]
+            action = LOCATION_ANCHORS[i % len(LOCATION_ANCHORS)]
+            s["visual_prompt"] = (
+                f"{anchor} {action}. {vp}"
+            )
+
         # Map to the field name the pipeline uses
         if "narration" not in s:
             s["narration"] = s.get("voiceover_text", "")
