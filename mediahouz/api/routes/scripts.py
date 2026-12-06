@@ -80,8 +80,22 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(tmp_path, situation=body.situation)
         else:
-            from skill_script_writer import write_skill_script
-            scenes = write_skill_script(tmp_path, location=body.location)
+            # Detect lifestyle persona skill sheets by content keywords
+            is_lifestyle = any(kw in skill_text[:2000].lower() for kw in [
+                "private jet", "private aviation", "superyacht", "yacht", "f1", "formula 1",
+                "paddock", "helicopter", "michelin", "penthouse", "luxury estate",
+                "lifestyle", "elite", "extravagance"
+            ])
+            if is_lifestyle:
+                try:
+                    from pipeline.lifestyle_script_writer import write_lifestyle_script
+                except ImportError:
+                    from mediahouz.pipeline.lifestyle_script_writer import write_lifestyle_script
+                print(f"[scripts] Detected lifestyle skill sheet → lifestyle_script_writer", flush=True)
+                scenes = write_lifestyle_script(tmp_path, situation=body.situation or body.location or "")
+            else:
+                from skill_script_writer import write_skill_script
+                scenes = write_skill_script(tmp_path, location=body.location)
     finally:
         tmp_path.unlink(missing_ok=True)
 
