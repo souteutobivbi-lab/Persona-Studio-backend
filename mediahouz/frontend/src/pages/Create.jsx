@@ -31,7 +31,7 @@ const BACKGROUND_PRESETS = [
   'Modern co-working space — glass partitions, natural daylight',
   'Upscale living room — dark furniture, ambient golden light',
   'Outdoors urban — blurred city background, natural light',
-  'Warm evening podcast studio — dark wooden desk, podcast microphone on a boom arm angled in from the side, soft amber key light from the left, shallow depth of field, bokeh background, intimate creator setup, seated facing camera',
+  'Warm evening podcast studio — dark walnut desk with subtle wood grain texture, professional podcast microphone on a heavy-duty boom arm angled in from the right at jaw level, acoustic foam panels on the rear wall in dark charcoal, soft warm amber key light from the left casting gentle shadows, complementary fill light from the right at lower intensity, deep bokeh background with out-of-focus bookshelves and warm Edison bulb glow, shallow depth of field with sharp focus on subject face and upper body, intimate creator setup with professional broadcast aesthetic, subject seated upright facing directly into camera, slight downward camera angle at eye level, cinematic colour grade with warm golden-brown tones, rich shadows, subtle lens flare from the key light, 35mm cinematic look, ultra-realistic studio photography quality',
 ]
 
 function defaultShots(n) { return Array.from({ length: n }, (_, i) => ({ ...DEFAULT_SHOT, index: i })) }
