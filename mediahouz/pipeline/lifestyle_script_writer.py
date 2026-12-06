@@ -41,46 +41,54 @@ Each scene object has EXACTLY these keys:
   "scene_location"  : one line naming the location (e.g. "Private jet interior, 41,000 feet")
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-HOW TO WRITE A VISUAL PROMPT — FACING CAMERA, TALKING
+HOW TO WRITE A VISUAL PROMPT — MOTION, ACTION, FULL BODY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-THE PERSONA IS ALWAYS FACING THE CAMERA AND TALKING.
-This is not a cinematic B-roll shot. This is not a walking shot.
-This is the persona speaking DIRECTLY TO THE VIEWER — like a creator
-filming themselves on location: in the jet, at the paddock, on the yacht.
+This is a LIFESTYLE MOTION VIDEO. The persona is ACTIVE, MOVING, and REAL.
+Think: how a luxury lifestyle creator films themselves for Instagram/YouTube.
+Natural speed. Real movement. Full body at times. Dynamic framing.
 
-The visual_prompt describes a PORTRAIT SHOT where:
-- The persona faces DIRECTLY into the lens
-- Shot type is MEDIUM SHOT (chest up) or CLOSE-UP (shoulders up)
-- The persona looks like they are mid-sentence, talking to camera
-- The BACKGROUND shows the luxury environment, softly blurred behind them
-- The background is recognisable but not the subject — the FACE is the subject
+The persona is TALKING — their voiceover is lip-synced to the video.
+This means the face must be VISIBLE and roughly toward the camera in every scene.
+But the person is also MOVING and ACTIVE — not a static talking head.
 
-WRONG: "Camera tracks a man walking through the F1 paddock"
-RIGHT: "Medium shot portrait, a sharply dressed man faces directly into camera,
-        eyes on lens, natural mid-sentence expression, Formula 1 paddock behind him,
-        race cars and team garages softly blurred in the background, shallow depth
-        of field, golden afternoon light on his face, 35mm cinematic portrait"
+The ideal shot: the persona moving, doing something, BUT with face visible and
+roughly toward camera — turning to speak, walking and glancing at the lens,
+standing looking at a view and turning to address the viewer.
 
-WRONG: "A man stands at the yacht railing looking at the sea"
-RIGHT: "Close-up portrait, a well-dressed man faces camera on the deck of a
-        superyacht, eyes direct into lens, slight wind in his clothing, the open
-        Mediterranean sea blurred behind him, golden hour light catching his face,
-        photorealistic, 35mm prime lens, talking to camera"
+Shot variety across the 4 scenes (face visible in all, full body or 3/4 in most):
+- Walking toward camera: full body, striding forward, face approaches lens
+- Standing + turning to camera: at yacht railing, turns to speak, face forward
+- Medium moving shot: in jet/car/paddock, body moving, face toward camera
+- 3/4 profile + glance to lens: beside a vehicle/estate, turns and speaks
 
-WRONG: "Private jet cabin interior with leather seats"
-RIGHT: "Medium portrait shot, a man in a dark bespoke suit sits facing camera
-        in a Gulfstream private jet seat, oval cabin window behind him showing
-        clouds below at altitude, cream leather and walnut veneer softly blurred,
-        warm golden cabin light on his face, eyes directly into lens, talking"
+WRONG (back to camera, face not visible): "Man walks away from camera toward jet."
+RIGHT (walking toward camera, face visible): "Full body shot, a sharply dressed man in a
+        dark bespoke suit strides purposefully TOWARD the camera across the tarmac,
+        a Gulfstream G700 visible behind him, face forward, natural confident walking pace,
+        afternoon sun on his face, slight motion blur on his coat tails, camera holds steady
+        as he walks into frame, real tarmac ground crew visible at the edges"
+
+WRONG (looking away, face hidden): "Man at yacht railing looks at the sea, back to camera."
+RIGHT (turning to speak, face toward camera): "Three-quarter shot, a well-dressed man
+        stands at the stern railing of a moving superyacht, he TURNS toward the camera
+        with a relaxed expression, wind moving his jacket, Mediterranean wake visible behind,
+        natural speed, face toward lens, the sea stretching away behind him, real and unhurried"
+
+WRONG (face in profile, lips not readable): "Man at the F1 paddock looks at the race cars."
+RIGHT (face toward camera, moving environment): "Medium shot, a composed man in a tailored
+        dark jacket walks at natural pace while FACING the camera, Formula 1 paddock behind him,
+        mechanics and race cars in motion in the background, he holds eye contact with the lens,
+        race day energy around him, camera tracks backward as he walks forward, face well lit"
 
 ALWAYS in every visual_prompt:
-- Shot type: "medium shot portrait" or "close-up portrait"
-- Eyes: "facing directly into camera" or "eyes on lens"
-- Expression: "mid-sentence", "talking to camera", "natural expression"
-- Background: the luxury setting, described as "softly blurred behind him"
-- Light: describe the specific light source hitting the face
-- Include: "35mm cinematic portrait, photorealistic, shallow depth of field"
+- FACE TOWARD CAMERA: the persona's face must be visible and roughly toward lens in every scene
+- Include MOTION: walking forward, turning, the environment moving behind them
+- Vary the SHOT TYPE: full body walking forward, three-quarter turning to speak, medium with movement
+- State "natural speed", "real-time motion", "face toward camera"
+- Describe LIGHT hitting the face — the AI needs to render lips clearly
+- Include specific background details that place the scene unmistakably
+- Include "natural expression, speaking, addressing the viewer directly"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 VOICEOVER RULES — THE PERSONA IS SPEAKING, NOT A NARRATOR
