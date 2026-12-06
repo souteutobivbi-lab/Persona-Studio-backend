@@ -14,8 +14,15 @@ from typing import List, Dict, Any
 
 from groq import Groq
 
-GROQ_KEY   = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
-GROQ_MODEL = "llama3-70b-8192"  # universally available on Groq
+GROQ_KEY    = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
+# Fallback chain — tried in order until one succeeds
+GROQ_MODELS = [
+    "openai/gpt-oss-120b",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.1-70b-versatile",
+    "gemma2-9b-it",
+]
 
 SYSTEM_PROMPT = """You are a world-class cinematic director creating luxury lifestyle videos
 for Instagram Reels, TikTok and YouTube Shorts. These are NOT property videos.
@@ -176,15 +183,27 @@ def write_lifestyle_script(
     )
 
     client = Groq(api_key=GROQ_KEY)
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",   "content": user_msg},
-        ],
-        temperature=0.85,
-        max_tokens=4000,
-    )
+    last_exc = None
+    response  = None
+    for model_name in GROQ_MODELS:
+        try:
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user",   "content": user_msg},
+                ],
+                temperature=0.85,
+                max_tokens=4000,
+            )
+            print(f"[lifestyle_script_writer] Used model: {model_name}", flush=True)
+            break
+        except Exception as exc:
+            print(f"[lifestyle_script_writer] Model {model_name} failed: {exc}", flush=True)
+            last_exc = exc
+            continue
+    if response is None:
+        raise RuntimeError(f"All Groq models failed. Last error: {last_exc}")
 
     raw = response.choices[0].message.content.strip()
 
