@@ -817,11 +817,16 @@ def start_generation(
             "lifestyle" if "lifestyle" in body.skill_sheet or "elite" in body.skill_sheet else
             "cinematic"
         )
+        # sk_mode logged later via _log inside _run_generation
+        print(f"[videos] skill_sheet={body.skill_sheet!r} → sk_mode={sk_mode!r}", flush=True)
         if sk_mode == "comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(sheet_path, situation=body.situation or "")
         elif sk_mode == "lifestyle":
-            from mediahouz.pipeline.lifestyle_script_writer import write_lifestyle_script
+            try:
+                from pipeline.lifestyle_script_writer import write_lifestyle_script
+            except ImportError:
+                from mediahouz.pipeline.lifestyle_script_writer import write_lifestyle_script
             scenes = write_lifestyle_script(sheet_path, situation=body.situation or "")
         else:
             from skill_script_writer import write_skill_script
