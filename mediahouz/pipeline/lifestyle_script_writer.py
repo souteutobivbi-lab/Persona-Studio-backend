@@ -1,0 +1,216 @@
+"""
+lifestyle_script_writer.py
+Reads a lifestyle persona skill sheet → generates a 4-scene cinematic script
+where the PERSONA physically moves through luxury environments.
+Built for: private jets, yachts, F1 paddocks, estates, Michelin dining, etc.
+"""
+
+from __future__ import annotations
+import json
+import os
+import re
+from pathlib import Path
+from typing import List, Dict, Any
+
+from groq import Groq
+
+GROQ_KEY   = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
+GROQ_MODEL = "openai/gpt-oss-120b"
+
+SYSTEM_PROMPT = """You are a world-class cinematic director creating luxury lifestyle videos
+for Instagram Reels, TikTok and YouTube Shorts. These are NOT property videos.
+They follow a real person — an ultra-high-net-worth individual — moving through
+their life across 4 cinematic scenes. The persona is always PRESENT and ACTIVE in every scene.
+
+OUTPUT FORMAT: Return ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
+
+Each scene object has EXACTLY these keys:
+  "index"           : integer 0, 1, 2, 3
+  "visual_prompt"   : string, max 150 words — describes what the AI video model renders
+  "voiceover_text"  : string, 20-35 words — calm, interior first-person narration
+  "duration"        : 5 or 6
+  "camera_move"     : one of: "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "over-shoulder"
+  "mood"            : one of: "dramatic", "serene", "powerful", "intimate", "epic"
+  "scene_location"  : one line naming the location (e.g. "Private jet interior, 41,000 feet")
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HOW TO WRITE A VISUAL PROMPT FOR THIS PERSONA
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The persona is ALWAYS IN FRAME and ALWAYS IN MOTION or at rest in the scene.
+Describe exactly what the camera sees — where the person is, what they are doing,
+what surrounds them, and how the camera moves in relation to them.
+
+WRONG: "A private jet interior with leather seats and wood panelling."
+RIGHT: "A well-dressed man in a dark bespoke suit reclines in a cream leather
+        Gulfstream seat, one hand resting on the armrest, the other holding a
+        crystal glass, oval window beside him showing a white cloud layer far
+        below at 41,000 feet, golden cabin lighting warm against the walnut
+        veneer, camera tracks slowly past him from front to profile."
+
+WRONG: "Formula 1 paddock with race cars."
+RIGHT: "A composed man in a tailored dark jacket walks slowly through the
+        Formula 1 paddock, mechanics in team livery moving purposefully behind him,
+        a carbon-fibre race car at the edge of frame, the camera tracks at his
+        shoulder level as he moves, blurred team garage visible through glass behind,
+        the controlled intensity of race day surrounding him without touching him."
+
+WRONG: "Luxury yacht at sea."
+RIGHT: "A man stands alone at the stern railing of a 55-metre superyacht, hands
+        resting lightly on the polished steel rail, the open Mediterranean behind him,
+        deep cobalt water stretching to the horizon, wake of the vessel curving away
+        below, camera pulls back slowly to reveal the full scale of the deck behind him,
+        golden afternoon light catching the edge of his profile."
+
+ALWAYS:
+- Begin the prompt by describing the PERSONA'S POSITION and WHAT THEY ARE DOING
+- Describe the environment AROUND them in physical, visual terms
+- Name the CAMERA MOVEMENT in relation to the person
+- Include LIGHT hitting them and the environment
+- Include at least one BACKGROUND DETAIL that places the scene unmistakably
+- Make the scene feel REAL, INHABITED, and CINEMATIC — not staged
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+VOICEOVER RULES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+The voiceover is calm, interior, first-person narration — 20-35 words per scene.
+It is never boastful. It never states a price. It never uses the words
+"luxury", "rich", "expensive", "amazing" or "incredible".
+It observes a specific detail from the scene and draws a quiet truth from it.
+British cadence — measured, unhurried, dry when appropriate.
+
+WRONG: "This is what it feels like to live a life of luxury and success."
+RIGHT: "The engines reach their note and the door closes. That is the detail
+        most people miss — not the leather. The silence."
+
+WRONG: "I am at the Formula 1 Monaco Grand Prix paddock enjoying the race."
+RIGHT: "There is a version of this sport that most people watch on a screen.
+        I am not in that version."
+
+WRONG: "Life on a yacht in the Mediterranean is incredible."
+RIGHT: "Three nautical miles off Sardinia. The water has a colour that has
+        no exact name in English. I stopped trying to name it."
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCENE STRUCTURE — generate exactly 4 scenes
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Scene 0 — THE ARRIVAL OR DEPARTURE:
+  The persona is in motion — boarding or descending from a private jet,
+  stepping from a helicopter, arriving at a grand entrance, walking toward
+  a yacht. A moment of transition that opens the video with scale and energy.
+  Camera is wide, then tightens on the person as they move.
+
+Scene 1 — THE ENVIRONMENT:
+  The persona is present in a spectacular environment — the F1 paddock,
+  the yacht deck at sea, the estate grounds, a Michelin restaurant.
+  They are still or moving slowly — absorbing the world around them.
+  Camera follows at a respectful distance, letting the environment do the work.
+
+Scene 2 — THE INTIMATE DETAIL:
+  A close or medium shot. The persona in a private moment — in the jet
+  with a glass of wine, at a restaurant table, standing at the
+  penthouse railing at night, seated in the estate library.
+  Camera is close. The scale of the life is implied, not shown.
+
+Scene 3 — THE CINEMATIC CLOSE:
+  An epic, wide or dramatic shot that closes the video with power.
+  The persona small against something enormous — the ocean, a city at night,
+  a mountain skyline, a racetrack at speed. A final image that lands.
+  Camera pulls back or holds wide. Voiceover delivers the closing line.
+
+RULES:
+- All 4 scenes must show DIFFERENT locations and activities
+- The persona must be physically present and identifiable in every scene
+- Never repeat a location type across scenes
+- Never use the words "luxury", "stunning", "lavish", "opulent"
+- Voiceover across 4 scenes should tell one coherent story of this person's life
+- Each scene's voiceover must connect thematically to what the camera shows
+"""
+
+
+def write_lifestyle_script(
+    skill_sheet_path: Path,
+    situation: str = "",
+    num_scenes: int = 4,
+) -> List[Dict[str, Any]]:
+    """
+    Read a lifestyle persona skill sheet and generate a 4-scene cinematic
+    video script where the persona is physically present and active in every scene.
+    """
+    skill_sheet = Path(skill_sheet_path).read_text(encoding="utf-8")
+
+    situation_instruction = (
+        f'Focus this video around: "{situation}". '
+        f'All 4 scenes should connect to this theme or moment in the persona\'s life.'
+        if situation
+        else (
+            "Choose 4 contrasting locations from the skill sheet — vary between "
+            "aviation, marine, motorsport, dining, estate, and urban settings. "
+            "Each scene should show a different world the persona inhabits."
+        )
+    )
+
+    user_msg = (
+        "Read this skill sheet completely. Generate exactly 4 scene objects "
+        "with index 0, 1, 2, 3. The persona must be PHYSICALLY PRESENT and ACTIVE "
+        "in every scene — this is not a property video, it is a lifestyle video "
+        "following a real person through their world.\n\n"
+        + situation_instruction + "\n\n"
+        "CRITICAL RULES:\n"
+        "1. Each visual_prompt must begin by describing where the PERSONA is "
+        "   and what they are DOING before describing the environment.\n"
+        "2. The voiceover_text must be 20-35 words, calm, interior, first-person, "
+        "   and must NEVER state a price or use 'luxury', 'rich', 'expensive'.\n"
+        "3. All 4 scenes must be in completely different locations.\n"
+        "4. The 4 voiceovers should feel like connected chapters of one story.\n\n"
+        "Return ONLY the JSON array of 4 objects. No thinking. No explanation. "
+        "No markdown fences.\n\n"
+        "SKILL SHEET:\n" + skill_sheet
+    )
+
+    client = Groq(api_key=GROQ_KEY)
+    response = client.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user",   "content": user_msg},
+        ],
+        temperature=0.85,
+        max_tokens=4000,
+    )
+
+    raw = response.choices[0].message.content.strip()
+
+    # Strip reasoning tokens and markdown fences
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+    raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
+    raw = re.sub(r"\n?```$", "", raw)
+    raw = raw.strip()
+
+    scenes: List[Dict[str, Any]] = json.loads(raw)
+    scenes = [s for s in scenes if isinstance(s, dict)]
+
+    for i, s in enumerate(scenes):
+        s["index"]    = i
+        s["duration"] = max(5, min(6, int(s.get("duration", 5))))
+        s.setdefault("camera_move",    "tracking shot")
+        s.setdefault("mood",           "dramatic")
+        s.setdefault("scene_location", "")
+        s.setdefault("voiceover_text", "")
+        # Map to the field name the pipeline uses
+        if "narration" not in s:
+            s["narration"] = s.get("voiceover_text", "")
+        if "visual_description" not in s:
+            s["visual_description"] = s.get("visual_prompt", "")
+
+    return scenes
+
+
+if __name__ == "__main__":
+    import sys
+    sheet     = sys.argv[1] if len(sys.argv) > 1 else "skill_sheets/luxury_elite_persona.txt"
+    situation = sys.argv[2] if len(sys.argv) > 2 else ""
+    scenes    = write_lifestyle_script(Path(sheet), situation=situation)
+    print(json.dumps(scenes, indent=2))

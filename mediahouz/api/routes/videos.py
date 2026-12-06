@@ -812,10 +812,17 @@ def start_generation(
         if str(PIPELINE_ROOT) not in sys.path:
             sys.path.insert(0, str(PIPELINE_ROOT))
             sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
-        sk_mode = "comedy" if "comedy" in body.skill_sheet else "cinematic"
+        sk_mode = (
+            "comedy"    if "comedy"    in body.skill_sheet else
+            "lifestyle" if "lifestyle" in body.skill_sheet or "elite" in body.skill_sheet else
+            "cinematic"
+        )
         if sk_mode == "comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(sheet_path, situation=body.situation or "")
+        elif sk_mode == "lifestyle":
+            from mediahouz.pipeline.lifestyle_script_writer import write_lifestyle_script
+            scenes = write_lifestyle_script(sheet_path, situation=body.situation or "")
         else:
             from skill_script_writer import write_skill_script
             scenes = write_skill_script(sheet_path, location=body.location or "")
