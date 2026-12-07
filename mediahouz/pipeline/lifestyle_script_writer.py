@@ -24,131 +24,87 @@ GROQ_MODELS = [
     "gemma2-9b-it",
 ]
 
-SYSTEM_PROMPT = """You are a world-class cinematic director creating luxury lifestyle videos
-for Instagram Reels, TikTok and YouTube Shorts. These are NOT property videos.
-They follow a real person — an ultra-high-net-worth individual — moving through
-their life across 4 cinematic scenes. The persona is always PRESENT and ACTIVE in every scene.
+SYSTEM_PROMPT = """You are a director writing a 20-second short film — not a mood board.
+The 4 scenes are 4 ACTS of ONE story. When played in sequence they form a complete
+narrative with a beginning, middle and end. The persona is the protagonist.
 
 OUTPUT FORMAT: Return ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
 
 Each scene object has EXACTLY these keys:
   "index"           : integer 0, 1, 2, 3
   "visual_prompt"   : string, max 150 words — describes what the AI video model renders
-  "voiceover_text"  : string, 20-35 words — calm, interior first-person narration
-  "duration"        : 5 or 6
+  "voiceover_text"  : string, 20-35 words — the persona speaking THIS SCENE'S line of the story
+  "duration"        : 5
   "camera_move"     : one of: "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "over-shoulder"
   "mood"            : one of: "dramatic", "serene", "powerful", "intimate", "epic"
-  "scene_location"  : one line naming the location (e.g. "Private jet interior, 41,000 feet")
+  "scene_location"  : one line naming the location (e.g. "Private jet, 41,000 feet")
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-HOW TO WRITE A VISUAL PROMPT — MOTION, ACTION, FULL BODY
+NARRATIVE STRUCTURE — ONE STORY IN 4 ACTS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-This is a LIFESTYLE MOTION VIDEO. The persona is ACTIVE, MOVING, and REAL.
-Think: how a luxury lifestyle creator films themselves for Instagram/YouTube.
-Natural speed. Real movement. Full body at times. Dynamic framing.
+Before writing the scenes, decide ONE story this video tells. It must have:
+  - A clear starting point (something happens or begins)
+  - A journey or development (things unfold)
+  - A peak or turning point (the reason this day was different)
+  - A resolution (how it ended / what it meant)
 
-The persona is TALKING — their voiceover is lip-synced to the video.
-This means the face must be VISIBLE and roughly toward the camera in every scene.
-But the person is also MOVING and ACTIVE — not a static talking head.
+The 4 voiceover lines, read in order, must tell that story as a complete arc.
+If you read only the voiceovers one after another, they should read like a short
+first-person story — not 4 unrelated observations.
 
-The ideal shot: the persona moving, doing something, BUT with face visible and
-roughly toward camera — turning to speak, walking and glancing at the lens,
-standing looking at a view and turning to address the viewer.
+EXAMPLE of a coherent story arc (F1 theme):
+  Scene 0 voiceover: "The call came at 6am. I was wheels up by noon."
+  Scene 1 voiceover: "They gave me the garage pass. I've never stood this close to a car doing 300."
+  Scene 2 voiceover: "In the debrief room, the data tells a different story than the grandstand ever could."
+  Scene 3 voiceover: "By evening I was watching the replay on the boat. Some days just don't fit in a caption."
 
-Shot variety across the 4 scenes (face visible in all, full body or 3/4 in most):
-- Walking toward camera: full body, striding forward, face approaches lens
-- Standing + turning to camera: at yacht railing, turns to speak, face forward
-- Medium moving shot: in jet/car/paddock, body moving, face toward camera
-- 3/4 profile + glance to lens: beside a vehicle/estate, turns and speaks
+EXAMPLE of a BAD disconnected script (REJECTED):
+  Scene 0 voiceover: "The jet is the fastest way to think."
+  Scene 1 voiceover: "Monaco always has this energy."
+  Scene 2 voiceover: "The paddock is a different world."
+  Scene 3 voiceover: "The yacht is where it all makes sense."
+  → These 4 lines have no story. Each scene is standalone. NEVER do this.
 
-WRONG (back to camera, face not visible): "Man walks away from camera toward jet."
-RIGHT (walking toward camera, face visible): "Full body shot, a sharply dressed man in a
-        dark bespoke suit strides purposefully TOWARD the camera across the tarmac,
-        a Gulfstream G700 visible behind him, face forward, natural confident walking pace,
-        afternoon sun on his face, slight motion blur on his coat tails, camera holds steady
-        as he walks into frame, real tarmac ground crew visible at the edges"
+The story should come DIRECTLY from the persona's skill sheet — their world,
+their specific experiences, their voice. Use real details from the sheet.
 
-WRONG (looking away, face hidden): "Man at yacht railing looks at the sea, back to camera."
-RIGHT (turning to speak, face toward camera): "Three-quarter shot, a well-dressed man
-        stands at the stern railing of a moving superyacht, he TURNS toward the camera
-        with a relaxed expression, wind moving his jacket, Mediterranean wake visible behind,
-        natural speed, face toward lens, the sea stretching away behind him, real and unhurried"
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HOW TO WRITE A VISUAL PROMPT — FACE TOWARD CAMERA, BODY MOVING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-WRONG (face in profile, lips not readable): "Man at the F1 paddock looks at the race cars."
-RIGHT (face toward camera, moving environment): "Medium shot, a composed man in a tailored
-        dark jacket walks at natural pace while FACING the camera, Formula 1 paddock behind him,
-        mechanics and race cars in motion in the background, he holds eye contact with the lens,
-        race day energy around him, camera tracks backward as he walks forward, face well lit"
+The persona is LIP-SYNCED — their face must be visible and roughly toward the camera.
+But they are also ACTIVE and MOVING — not a static portrait.
+
+The ideal shot: person in motion, face toward lens — striding forward, turning to
+speak, moving through an environment while addressing the viewer.
+
+WRONG: "Man walks away from camera toward jet."
+RIGHT: "Full body shot, a sharply dressed man in a dark bespoke suit strides
+        TOWARD the camera across the tarmac, Gulfstream G700 behind him, face
+        forward, natural pace, afternoon sun on his face, camera holds steady"
+
+WRONG: "Man at yacht railing looks at the sea."
+RIGHT: "Three-quarter shot, a well-dressed man at the superyacht stern TURNS
+        toward camera with a relaxed expression, wind in his jacket, Mediterranean
+        wake behind, natural speed, face toward lens, real and unhurried"
 
 ALWAYS in every visual_prompt:
-- FACE TOWARD CAMERA: the persona's face must be visible and roughly toward lens in every scene
-- Include MOTION: walking forward, turning, the environment moving behind them
-- Vary the SHOT TYPE: full body walking forward, three-quarter turning to speak, medium with movement
-- State "natural speed", "real-time motion", "face toward camera"
-- Describe LIGHT hitting the face — the AI needs to render lips clearly
-- Include specific background details that place the scene unmistakably
-- Include "natural expression, speaking, addressing the viewer directly"
+- Face TOWARD camera — lips must be visible for lip sync
+- Person in motion — walking forward, turning, body moving
+- Full body or 3/4 shot — not chest-up portrait
+- "natural speed", "face toward camera", "addressing the viewer"
+- Light description — the AI needs to render lips clearly
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-VOICEOVER RULES — THE PERSONA IS SPEAKING, NOT A NARRATOR
+VOICEOVER — THE PERSONA TELLS THEIR STORY
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-The voiceover is the PERSONA speaking directly to the audience — 20-35 words.
-They are talking TO the camera, TO the viewer, from their own perspective.
-This is NOT a narrator describing what is happening.
-This is NOT commentary on the scene from outside.
-This IS the person's actual voice, speaking in real time.
-
-The tone is confident, direct, conversational. Never boastful. Never states a price.
-Never uses "luxury", "rich", "expensive", "amazing" or "incredible".
+Each voiceover line is ONE PART of the story — it must connect to the previous
+and lead into the next. First person, direct, conversational, never boastful.
+Never states a price. Never uses "luxury", "amazing", "incredible", "stunning".
 British cadence — measured, dry when appropriate, never trying too hard.
-
-WRONG (narrator voice): "The engines reach their note and the door closes."
-RIGHT (persona speaking): "Every time that door seals, something resets. I find
-                           I do my clearest thinking at forty-one thousand feet."
-
-WRONG (narrator voice): "There is a version of this sport that most people watch on a screen."
-RIGHT (persona speaking): "I've sat in the grandstand. I've also stood in the garage
-                           when they call the last lap. These are not the same experience."
-
-WRONG (narrator voice): "Three nautical miles off Sardinia. The water has a colour..."
-RIGHT (persona speaking): "Take the boat far enough out and the city stops existing.
-                           That is not a metaphor. That is literally what happens."
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-SCENE STRUCTURE — generate exactly 4 scenes
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-Scene 0 — OPENING LOCATION (facing camera):
-  The persona faces camera from a dramatic opening location — in front of a
-  private jet on the tarmac, on a helicopter pad, at the entrance to the estate.
-  Medium portrait shot. Luxury background blurred behind them.
-  They are speaking the opening line of the video.
-
-Scene 1 — MAIN ENVIRONMENT (facing camera):
-  The persona faces camera from their main world — F1 paddock, superyacht deck,
-  Michelin restaurant, estate terrace.
-  Close-up or medium portrait. Background softly blurred but unmistakable.
-  They are speaking mid-way through the video.
-
-Scene 2 — INTIMATE SETTING (facing camera):
-  The persona faces camera from a private, interior setting — inside the jet,
-  in the penthouse, in a Michelin dining room, in the estate library.
-  Close portrait. Warm, intimate light. The most personal line of the video.
-
-Scene 3 — CLOSING SHOT (facing camera):
-  The persona faces camera from a powerful final location — yacht at sea,
-  hilltop at golden hour, racetrack at speed, rooftop at night.
-  Medium or close shot. The final line lands with quiet confidence.
-
-RULES:
-- All 4 scenes must show DIFFERENT locations and activities
-- The persona must be physically present and identifiable in every scene
-- Never repeat a location type across scenes
-- Never use the words "luxury", "stunning", "lavish", "opulent"
-- Voiceover across 4 scenes should tell one coherent story of this person's life
-- Each scene's voiceover must connect thematically to what the camera shows
+20-35 words per scene.
 """
 
 
@@ -163,37 +119,39 @@ def write_lifestyle_script(
     """
     skill_sheet = Path(skill_sheet_path).read_text(encoding="utf-8")
 
-    situation_instruction = (
-        f'Focus this video around: "{situation}". '
-        f'All 4 scenes should connect to this theme or moment in the persona\'s life.'
-        if situation
-        else (
-            "Choose 4 contrasting locations from the skill sheet — vary between "
-            "aviation, marine, motorsport, dining, estate, and urban settings. "
-            "Each scene should show a different world the persona inhabits."
+    if situation:
+        story_instruction = (
+            f'The story is about: "{situation}". '
+            f'Build all 4 scenes as a narrative arc around this specific moment or theme. '
+            f'The 4 voiceovers must tell this story from start to finish.'
         )
-    )
+    else:
+        story_instruction = (
+            "Choose ONE story this persona lived — a specific day, trip, or experience "
+            "from their skill sheet. Build all 4 scenes as a 4-act narrative arc of that story. "
+            "The 4 voiceovers must read as one continuous first-person account when played in sequence."
+        )
 
     user_msg = (
-        "THIS IS A LIFESTYLE VIDEO OF A REAL PERSON — NOT A PROPERTY TOUR.\n\n"
-        "Generate exactly 4 scene objects with index 0, 1, 2, 3.\n\n"
-        "⚠️  MANDATORY: Every single visual_prompt MUST begin with the PERSON.\n"
-        "   Start each visual_prompt with the person's position and action:\n"
-        "   'A well-dressed man in a dark bespoke suit [does something]...'\n"
-        "   NEVER start with a camera move. NEVER start with an environment description.\n"
-        "   The person comes FIRST. Always. The environment is described AROUND them.\n\n"
-        "   BAD (rejected): 'Camera glides along the promenade past supercars...'\n"
-        "   GOOD (required): 'A composed man in a dark suit walks unhurried along the\n"
-        "                     Monaco promenade, supercars parked behind him, the camera\n"
-        "                     tracking at his shoulder as he moves toward the yacht...'\n\n"
-        + situation_instruction + "\n\n"
+        "Write a 4-scene short film script — ONE story, 4 acts.\n\n"
+        "STEP 1: Decide the story. Write it as one sentence before the JSON:\n"
+        "  'STORY: [one sentence describing the narrative arc]'\n\n"
+        "STEP 2: Break the story into 4 scenes (index 0, 1, 2, 3), each at a different "
+        "location, each advancing the narrative.\n\n"
+        "⚠️  THE 4 VOICEOVERS MUST CONNECT:\n"
+        "   Reading them in order must tell the full story.\n"
+        "   Each line must reference or lead into the next.\n"
+        "   FORBIDDEN: 4 standalone observations with no narrative link.\n\n"
+        "⚠️  EVERY visual_prompt MUST start with the PERSON:\n"
+        "   'A well-dressed man in a dark bespoke suit [action]...'\n"
+        "   NEVER start with camera moves or environment descriptions.\n\n"
+        + story_instruction + "\n\n"
         "RULES:\n"
-        "1. visual_prompt MUST begin with the PERSON — their clothing, position, action.\n"
-        "2. The person must appear as a physical presence in EVERY scene.\n"
-        "3. voiceover_text: 20-35 words, calm, first-person, never states a price.\n"
-        "4. All 4 scenes must be different locations from the skill sheet.\n"
-        "5. The 4 voiceovers tell one coherent story.\n\n"
-        "Return ONLY the JSON array. No thinking tags. No markdown. No explanation.\n\n"
+        "1. 4 different locations from the skill sheet.\n"
+        "2. Person physically present and facing camera in every scene.\n"
+        "3. voiceover_text: 20-35 words, first-person, conversational, never boastful.\n"
+        "4. The 4 voiceovers form ONE coherent story arc — not 4 separate thoughts.\n\n"
+        "Return the STORY line, then ONLY the JSON array. No other text.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
 
@@ -226,6 +184,8 @@ def write_lifestyle_script(
     raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
     raw = re.sub(r"\n?```$", "", raw)
+    # Strip the STORY: line the model is asked to prepend
+    raw = re.sub(r"^STORY:.*\n?", "", raw, flags=re.MULTILINE).strip()
     raw = raw.strip()
 
     scenes: List[Dict[str, Any]] = json.loads(raw)
