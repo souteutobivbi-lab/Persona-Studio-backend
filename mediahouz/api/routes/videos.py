@@ -136,6 +136,7 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     """Image-to-video: animate a scene image into a clip. Returns video URL."""
     # Verified fal endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
+        "kling-v4":          "kling/v4/image-to-video",
         "kling-v3":          "fal-ai/kling-video/v3/pro/image-to-video",
         "kling-v2":          "fal-ai/kling-video/v3/pro/image-to-video",
         "minimax-h3":        "minimax/h3-max/image-to-video",
@@ -143,9 +144,9 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
         "minimax-h3-lite":   "minimax/h3-max/image-to-video",
         "luma-ray3":         "luma/agent/ray/v3.2/image-to-video",
         "seedance":          "bytedance/seedance-2.5/image-to-video",
-        "wan-3.0":           "alibaba/wan-3.0-prime/reference-to-video",
+        "wan-3.0":           "alibaba/wan-3.0-prime/image-to-video",   # fixed: was /reference-to-video
     }
-    endpoint = model_map.get(model, "luma/agent/ray/v3.2/image-to-video")
+    endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/image-to-video")
 
     # API only accepts "5s" or "10s" — round to nearest valid value
     duration_str = "10s" if int(duration) >= 8 else "5s"
@@ -167,6 +168,7 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
     """Text-to-video fallback when no reference image is available."""
     # Verified fal T2V endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
+        "kling-v4":          "kling/v4/text-to-video",
         "kling-v3":          "fal-ai/kling-video/v3/pro/text-to-video",
         "kling-v2":          "fal-ai/kling-video/v3/pro/text-to-video",
         "minimax-h3":        "minimax/h3-max/text-to-video",
@@ -174,9 +176,9 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
         "minimax-h3-lite":   "minimax/h3-max/text-to-video",
         "luma-ray3":         "luma/agent/ray/v3.2/text-to-video",
         "seedance":          "bytedance/seedance-2.5/text-to-video",
-        "veo-3.1-lite":      "fal-ai/veo2",
+        "veo-3.1-lite":      "fal-ai/veo3.1/fast/text-to-video",       # fixed: was fal-ai/veo2 (dead)
     }
-    endpoint = model_map.get(model, "luma/agent/ray/v3.2/text-to-video")
+    endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/text-to-video")
 
     # API only accepts "5s" or "10s" — round to nearest valid value
     duration_str = "10s" if int(duration) >= 8 else "5s"
