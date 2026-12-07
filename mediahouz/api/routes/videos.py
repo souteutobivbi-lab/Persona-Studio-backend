@@ -388,6 +388,32 @@ def _upload_video_to_r2(video_path: Path, key: str) -> str | None:
         return None
 
 
+def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
+    """
+    PixVerse Swap: replace the drifted face in a Kling motion clip with the
+    persona's actual face from the LoRA reference image.
+    motion_video_url : public URL of the Kling I2V clip
+    face_image_url   : public URL of the Flux LoRA persona keyframe
+    Returns URL of the face-consistent motion video.
+    """
+    import fal_client
+    result = fal_client.subscribe(
+        "fal-ai/pixverse/swap",
+        arguments={
+            "video_url":              motion_video_url,
+            "image_url":              face_image_url,
+            "mode":                   "person",
+            "resolution":             "720p",
+            "enable_safety_checker":  False,
+        },
+    )
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else None
+    if not url:
+        raise RuntimeError(f"PixVerse swap returned no video. Result: {result}")
+    return url
+
+
 def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
     """Use fal LatentSync on an existing video clip + audio → lip-synced video."""
     import fal_client
@@ -732,7 +758,11 @@ def _run_generation(
         # These use I2V motion clips + LatentSync lip sync (not static VEED Fabric portraits)
         is_lifestyle = any("scene_location" in s for s in scenes)
         if is_lifestyle:
-            _log(video_id, f"Lifestyle pipeline detected: {len(scenes)} motion scenes, LatentSync lip sync")
+            # Lifestyle pipeline: Kling I2V for full-body dynamic motion →
+            # PixVerse Swap to lock persona face back onto the clip →
+            # LatentSync for lip sync.
+            # No model override needed — Kling's motion is the point.
+            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | {model} I2V → PixVerse face swap → LatentSync")
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
         for i, scene in enumerate(scenes):
@@ -797,27 +827,51 @@ def _run_generation(
 
             _download_url(clip_url, raw_video)
 
-            if has_audio and is_lifestyle:
-                # Lifestyle: apply LatentSync to lip-sync the motion clip
-                # Upload raw clip + audio to R2 for public URLs LatentSync requires
-                raw_r2_key = f"videos/video_{video_id}/scene_{i}_raw.mp4"
+            if is_lifestyle:
+                # ── Step 1: upload raw Kling clip to R2 (needs public URL for PixVerse) ──
+                raw_r2_key     = f"videos/video_{video_id}/scene_{i}_raw.mp4"
                 raw_public_url = _upload_video_to_r2(raw_video, raw_r2_key)
-                audio_public_url = _upload_audio_to_r2(audio_path, video_id)
 
-                synced_url = None
-                if raw_public_url and audio_public_url:
+                # ── Step 2: PixVerse face swap — lock persona face onto motion clip ──
+                faceswap_video = out_dir / f"scene_{i}_faceswap.mp4"
+                faceswap_url   = None
+                if raw_public_url and scene_img_url:
                     try:
-                        _log(video_id, f"Scene {i} LatentSync: video={raw_public_url[:60]}…")
-                        synced_url = _generate_lipsync_on_video(raw_public_url, audio_public_url)
-                        _log(video_id, f"Scene {i} LatentSync OK: {synced_url}")
-                    except Exception as ls_exc:
-                        _log(video_id, f"Scene {i} LatentSync failed: {ls_exc} — falling back to audio merge")
-
-                if synced_url:
-                    _download_url(synced_url, scene_final)
+                        _log(video_id, f"Scene {i} PixVerse face swap: locking persona face onto motion clip…")
+                        faceswap_url = _faceswap_video(raw_public_url, scene_img_url)
+                        _download_url(faceswap_url, faceswap_video)
+                        _log(video_id, f"Scene {i} face swap OK")
+                    except Exception as fs_exc:
+                        _log(video_id, f"Scene {i} face swap failed: {fs_exc} — using raw Kling clip")
+                        faceswap_video = raw_video
                 else:
-                    # LatentSync unavailable / failed — merge audio track over motion clip
-                    _merge_av_cinematic(raw_video, audio_path, scene_final)
+                    _log(video_id, f"Scene {i} face swap skipped (no raw_url or no scene_img_url)")
+                    faceswap_video = raw_video
+
+                # ── Step 3: LatentSync lip sync on the face-consistent clip ──
+                if has_audio:
+                    # Upload face-swapped clip + audio to R2 for LatentSync
+                    fs_r2_key      = f"videos/video_{video_id}/scene_{i}_faceswap.mp4"
+                    fs_public_url  = _upload_video_to_r2(faceswap_video, fs_r2_key)
+                    audio_public_url = _upload_audio_to_r2(audio_path, video_id)
+
+                    synced_url = None
+                    if fs_public_url and audio_public_url:
+                        try:
+                            _log(video_id, f"Scene {i} LatentSync: syncing mouth to voiceover…")
+                            synced_url = _generate_lipsync_on_video(fs_public_url, audio_public_url)
+                            _log(video_id, f"Scene {i} LatentSync OK")
+                        except Exception as ls_exc:
+                            _log(video_id, f"Scene {i} LatentSync failed: {ls_exc} — merging audio only")
+
+                    if synced_url:
+                        _download_url(synced_url, scene_final)
+                    else:
+                        _merge_av_cinematic(faceswap_video, audio_path, scene_final)
+                else:
+                    # No audio — use face-swapped clip as final
+                    import shutil
+                    shutil.copy2(str(faceswap_video), str(scene_final))
 
             elif has_audio:
                 # Regular cinematic: audio track laid over clip, no lip sync
@@ -902,6 +956,7 @@ class GenerateRequest(BaseModel):
     voice_id:             Optional[str]  = None   # ElevenLabs voice override
     mode:                 Optional[str]  = None
     voiceover_enabled:    bool           = True   # cinematic: generate TTS narration per scene
+    num_scenes:           int            = 4       # lifestyle: how many scenes to generate (2-6)
 
 
 @router.post("")
@@ -970,7 +1025,8 @@ def start_generation(
                 from pipeline.lifestyle_script_writer import write_lifestyle_script
             except ImportError:
                 from mediahouz.pipeline.lifestyle_script_writer import write_lifestyle_script
-            scenes = write_lifestyle_script(sheet_path, situation=body.situation or "")
+            num_scenes = max(2, min(int(body.num_scenes or 4), 6))
+            scenes = write_lifestyle_script(sheet_path, situation=body.situation or "", num_scenes=num_scenes)
         else:
             from skill_script_writer import write_skill_script
             scenes = write_skill_script(sheet_path, location=body.location or "")
