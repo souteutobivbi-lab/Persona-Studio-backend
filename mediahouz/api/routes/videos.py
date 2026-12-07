@@ -756,7 +756,9 @@ def _run_generation(
             extra_note   = f"{scene_note}, " if scene_note else ""
             # #1 FIX: add natural speed hint to prevent slow-motion output
             speed_hint   = "natural movement speed, real-time motion, "
-            full_prompt  = f"{shot_note}{cam_note}{speed_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
+            # Lifestyle: enforce face-toward-camera so LatentSync has a mouth to sync
+            lipsync_hint = "face clearly visible toward camera, " if is_lifestyle else ""
+            full_prompt  = f"{shot_note}{cam_note}{speed_hint}{lipsync_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
                 try:
@@ -769,9 +771,12 @@ def _run_generation(
                         scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
                         _log(video_id, f"Scene {i} LoRA image OK on retry")
                     except Exception as retry_exc:
-                        _log(video_id, f"Scene {i} LoRA retry also failed: {retry_exc} — using T2V")
+                        _log(video_id, f"Scene {i} LoRA retry also failed: {retry_exc} — using T2V fallback (no face lock)")
                         scene_img_url = None
             else:
+                # No LoRA configured — T2V will produce a random face, NOT the persona
+                _log(video_id, f"Scene {i} WARNING: no lora_weights_url — video will NOT use persona face. "
+                               f"Ensure persona_id is sent and persona.lora_weights_url is set.")
                 scene_img_url = None
 
             # Auto-generate narration if voiceover is on but scene has none
@@ -823,9 +828,29 @@ def _run_generation(
             scene_videos.append(str(scene_final))
 
         # ── Step D: Stitch all scenes ─────────────────────────────────────
+        # IMPORTANT: re-encode every scene to identical codec before concat.
+        # Mixing raw I2V clips (various encoders) with LatentSync/libx264 clips
+        # causes -c copy concat to silently truncate at the first codec mismatch.
+        _update(progress=88)
+        norm_videos = []
+        for idx, sv in enumerate(scene_videos):
+            norm_path = out_dir / f"scene_{idx}_norm.mp4"
+            ret = os.system(
+                f'ffmpeg -y -i "{sv}" '
+                f'-c:v libx264 -preset fast -crf 20 '
+                f'-c:a aac -ar 44100 -ac 2 '
+                f'-vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" '
+                f'"{norm_path}" -loglevel error'
+            )
+            if ret == 0 and norm_path.exists() and norm_path.stat().st_size > 0:
+                norm_videos.append(str(norm_path))
+            else:
+                _log(video_id, f"Normalize scene {idx} failed (ret={ret}), using original")
+                norm_videos.append(sv)
+
         _update(progress=90)
         concat_file = out_dir / "concat.txt"
-        concat_file.write_text("\n".join(f"file '{p}'" for p in scene_videos))
+        concat_file.write_text("\n".join(f"file '{p}'" for p in norm_videos))
         final = out_dir / "final.mp4"
         os.system(
             f'ffmpeg -y -f concat -safe 0 -i "{concat_file}" -c copy "{final}" -loglevel error'
