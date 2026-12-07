@@ -148,8 +148,15 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     }
     endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/image-to-video")
 
-    # API only accepts "5s" or "10s" — round to nearest valid value
-    duration_str = "10s" if int(duration) >= 8 else "5s"
+    # Duration format varies by model:
+    # - Luma / Kling v3 / MiniMax: "5s" or "10s"
+    # - Seedance 2.5 / Kling v4:   "5" or "10" (plain integer string, 3-15)
+    _int_dur_models = {"seedance", "kling-v4"}
+    dur_val = int(duration) if int(duration) >= 3 else 5
+    if model in _int_dur_models:
+        duration_str = str(min(max(dur_val, 3), 15))
+    else:
+        duration_str = "10s" if dur_val >= 8 else "5s"
     result = _fal_post(endpoint, {
         "image_url": image_url,
         "prompt": prompt,
@@ -180,8 +187,13 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
     }
     endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/text-to-video")
 
-    # API only accepts "5s" or "10s" — round to nearest valid value
-    duration_str = "10s" if int(duration) >= 8 else "5s"
+    # Duration format varies by model (same logic as I2V)
+    _int_dur_models = {"seedance", "kling-v4"}
+    dur_val = int(duration) if int(duration) >= 3 else 5
+    if model in _int_dur_models:
+        duration_str = str(min(max(dur_val, 3), 15))
+    else:
+        duration_str = "10s" if dur_val >= 8 else "5s"
     result = _fal_post(endpoint, {
         "prompt": prompt,
         "duration": duration_str,
