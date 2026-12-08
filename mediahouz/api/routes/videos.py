@@ -803,7 +803,7 @@ def _run_generation(
             progress = 10 + int(75 * i / len(scenes))
             _update(current_scene=i, progress=progress)
 
-            duration    = 5  # Kling I2V max is 5s; use 2 scenes for sufficient content
+            duration    = 5  # 5s clips; Kling I2V face drift minimal at this length
             visual_desc = scene.get("visual_description") or scene.get("prompt") or ""
             voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
             wardrobe    = scene.get("wardrobe", "")
@@ -821,10 +821,19 @@ def _run_generation(
             extra_note   = f"{scene_note}, " if scene_note else ""
             # #1 FIX: add natural speed hint to prevent slow-motion output
             speed_hint   = "natural movement speed, real-time motion, "
-            # Lifestyle: medium/waist-up shot so face is large enough for LatentSync
-            lipsync_hint = "medium shot waist up, face large in frame, speaking to camera, " if is_lifestyle else ""
+            # Lifestyle: precise framing for both Kling motion and LatentSync lip sync
+            # - 3/4 angle facing camera: natural, not stiff, mouth clearly visible
+            # - Waist-up: face large enough for LatentSync to track and sync lips
+            # - Slight turn toward camera: looks natural, not a passport photo
+            # - Mouth slightly open/talking: primes LatentSync to expect speech
+            lipsync_hint = (
+                "three-quarter angle facing camera, waist-up medium shot, "
+                "face large and clearly visible, mouth slightly open as if speaking, "
+                "turning naturally toward lens, natural posture, "
+            ) if is_lifestyle else ""
+            bg_activity  = "rich luxury background with depth, other people visible in background, authentic environment, " if is_lifestyle else ""
             # trigger_prefix MUST come first — activates the LoRA trained face
-            full_prompt  = f"{trigger_prefix}{lipsync_hint}{cam_note}{speed_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
+            full_prompt  = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
                 try:
@@ -867,24 +876,22 @@ def _run_generation(
                 # ── Lifestyle: Wan LoRA I2V → LatentSync ──
                 # Wan 2.2 I2V with native LoRA bakes the face in from frame 1.
                 # No PixVerse swap needed — face is consistent without post-processing.
-                wan_video = out_dir / f"scene_{i}_wan.mp4"
-                wan_url   = None
-                if lora_weights_url:
-                    try:
-                        _log(video_id, f"Scene {i} Wan LoRA I2V: generating face-locked motion…")
-                        wan_url = _generate_clip_wan_lora(scene_img_url, full_prompt, lora_weights_url, aspect_ratio)
-                        _download_url(wan_url, wan_video)
-                        _log(video_id, f"Scene {i} Wan LoRA I2V OK")
-                    except Exception as wan_exc:
-                        _log(video_id, f"Scene {i} Wan LoRA I2V failed: {wan_exc} — falling back to Kling clip")
-                        wan_video = raw_video
-                else:
-                    wan_video = raw_video
+                # Kling I2V: natural real-time motion, LoRA image is frame 1 so face starts perfect.
+                # Keep clips at 5s — face drift is minimal within that window.
+                kling_video = out_dir / f"scene_{i}_kling.mp4"
+                try:
+                    _log(video_id, f"Scene {i} Kling I2V: generating natural motion from LoRA image…")
+                    kling_clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, "kling-v3")
+                    _download_url(kling_clip_url, kling_video)
+                    _log(video_id, f"Scene {i} Kling I2V OK")
+                except Exception as kling_exc:
+                    _log(video_id, f"Scene {i} Kling I2V failed: {kling_exc} — using raw fallback")
+                    kling_video = raw_video
 
                 # ── LatentSync lip sync ──
                 if has_audio:
-                    wan_r2_key       = f"videos/video_{video_id}/scene_{i}_wan.mp4"
-                    wan_public_url   = _upload_video_to_r2(wan_video, wan_r2_key)
+                    kling_r2_key     = f"videos/video_{video_id}/scene_{i}_kling.mp4"
+                    wan_public_url   = _upload_video_to_r2(kling_video, kling_r2_key)
                     audio_public_url = _upload_audio_to_r2(audio_path, video_id)
 
                     synced_url = None
@@ -899,11 +906,11 @@ def _run_generation(
                     if synced_url:
                         _download_url(synced_url, scene_final)
                     else:
-                        _merge_av_cinematic(wan_video, audio_path, scene_final)
+                        _merge_av_cinematic(kling_video, audio_path, scene_final)
                 else:
-                    # No audio — use face-swapped clip as final
+                    # No audio — use Kling clip as final
                     import shutil
-                    shutil.copy2(str(faceswap_video), str(scene_final))
+                    shutil.copy2(str(kling_video), str(scene_final))
 
             elif has_audio:
                 # Regular cinematic: audio track laid over clip, no lip sync
