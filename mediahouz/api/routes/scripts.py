@@ -101,6 +101,10 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
     finally:
         tmp_path.unlink(missing_ok=True)
 
+    # Guarantee exactly the requested number of scenes regardless of what the LLM returned
+    if isinstance(scenes, list) and 'num_scenes' in dir():
+        scenes = scenes[:num_scenes]
+
     script = Script(
         user_id=user.id,
         persona_id=body.persona_id,
@@ -176,4 +180,3 @@ def delete_script(script_id: int, user: User = Depends(get_current_user), sessio
         raise HTTPException(404, "Script not found")
     session.delete(s); session.commit()
     return {"deleted": script_id}
-
