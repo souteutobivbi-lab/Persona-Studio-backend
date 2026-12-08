@@ -753,11 +753,27 @@ def _run_generation(
         # ── Lifestyle flag: scenes from lifestyle_script_writer carry scene_location ─
         # These use I2V motion clips + LatentSync lip sync (not static VEED Fabric portraits)
         is_lifestyle = any("scene_location" in s for s in scenes)
+
+        # ── Generate ONE canonical LoRA portrait used as face-swap reference for ALL lifestyle scenes ──
+        # Using the same reference image across every scene ensures the face stays consistent.
+        # Each scene generates its own motion image (different location/pose) but face swap
+        # always pulls from this single canonical face, not the per-scene image which may drift.
+        canonical_face_url = None
+        if is_lifestyle and lora_weights_url:
+            try:
+                _log(video_id, "Generating canonical LoRA face reference for all scenes…")
+                canon_prompt = (
+                    f"{lora_trigger_word}, " if lora_trigger_word else ""
+                ) + f"close-up portrait, {character_description}, direct eye contact, sharp facial detail, neutral expression, {style_sfx}"
+                canonical_face_url = _generate_scene_image_lora(lora_weights_url, canon_prompt, "1:1")
+                _log(video_id, f"Canonical face URL: {canonical_face_url}")
+            except Exception as e:
+                _log(video_id, f"Canonical face generation failed: {e} — will use per-scene image")
+
         if is_lifestyle:
             # Lifestyle pipeline: Kling I2V for full-body dynamic motion →
-            # PixVerse Swap to lock persona face back onto the clip →
+            # PixVerse Swap to lock canonical persona face onto every clip →
             # LatentSync for lip sync.
-            # No model override needed — Kling's motion is the point.
             _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | {model} I2V → PixVerse face swap → LatentSync")
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
@@ -765,7 +781,7 @@ def _run_generation(
             progress = 10 + int(75 * i / len(scenes))
             _update(current_scene=i, progress=progress)
 
-            duration    = int(scene.get("duration", 5))
+            duration    = 10 if is_lifestyle else int(scene.get("duration", 5))
             visual_desc = scene.get("visual_description") or scene.get("prompt") or ""
             voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
             wardrobe    = scene.get("wardrobe", "")
@@ -833,17 +849,20 @@ def _run_generation(
                 # ── Step 2: PixVerse face swap — lock persona face onto motion clip ──
                 faceswap_video = out_dir / f"scene_{i}_faceswap.mp4"
                 faceswap_url   = None
-                if raw_public_url and scene_img_url:
+                # Use canonical face (single reference for all scenes = consistent face)
+                # Fall back to per-scene image only if canonical wasn't generated
+                face_ref_url = canonical_face_url or scene_img_url
+                if raw_public_url and face_ref_url:
                     try:
-                        _log(video_id, f"Scene {i} PixVerse face swap: locking persona face onto motion clip…")
-                        faceswap_url = _faceswap_video(raw_public_url, scene_img_url)
+                        _log(video_id, f"Scene {i} PixVerse face swap: locking {'canonical' if canonical_face_url else 'scene'} face onto motion clip…")
+                        faceswap_url = _faceswap_video(raw_public_url, face_ref_url)
                         _download_url(faceswap_url, faceswap_video)
                         _log(video_id, f"Scene {i} face swap OK")
                     except Exception as fs_exc:
                         _log(video_id, f"Scene {i} face swap failed: {fs_exc} — using raw Kling clip")
                         faceswap_video = raw_video
                 else:
-                    _log(video_id, f"Scene {i} face swap skipped (no raw_url or no scene_img_url)")
+                    _log(video_id, f"Scene {i} face swap skipped (no raw_url or no face reference)")
                     faceswap_video = raw_video
 
                 # ── Step 3: LatentSync lip sync on the face-consistent clip ──
