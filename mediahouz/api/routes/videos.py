@@ -390,6 +390,27 @@ def _upload_video_to_r2(video_path: Path, key: str) -> str | None:
         return None
 
 
+def _generate_clip_wan_lora(image_url: str, prompt: str, lora_url: str, aspect_ratio: str) -> str:
+    """Wan 2.2 I2V with native LoRA — face locked from frame 1, no swap needed."""
+    import fal_client
+    result = fal_client.subscribe(
+        "fal-ai/wan/v2.2-a14b/image-to-video/lora",
+        arguments={
+            "image_url":    image_url,
+            "prompt":       prompt,
+            "loras":        [{"path": lora_url, "scale": 1.0}],
+            "num_frames":   81,   # ~5s at 16fps
+            "resolution":   "720p",
+            "aspect_ratio": aspect_ratio,
+        },
+    )
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else str(video)
+    if not url:
+        raise RuntimeError(f"Wan LoRA I2V returned no video. Result: {result}")
+    return url
+
+
 def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
     """
     PixVerse Swap: replace the drifted face in a Kling motion clip with the
@@ -773,10 +794,9 @@ def _run_generation(
                 _log(video_id, f"Canonical face generation failed: {e} — will use per-scene image")
 
         if is_lifestyle:
-            # Lifestyle pipeline: Kling I2V for full-body dynamic motion →
-            # PixVerse Swap to lock canonical persona face onto every clip →
-            # LatentSync for lip sync.
-            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | {model} I2V → PixVerse face swap → LatentSync")
+            # Lifestyle pipeline: Wan LoRA I2V (face locked natively via LoRA weights) →
+            # LatentSync for lip sync. PixVerse swap no longer needed.
+            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | Wan LoRA I2V → LatentSync")
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
         for i, scene in enumerate(scenes):
@@ -801,10 +821,10 @@ def _run_generation(
             extra_note   = f"{scene_note}, " if scene_note else ""
             # #1 FIX: add natural speed hint to prevent slow-motion output
             speed_hint   = "natural movement speed, real-time motion, "
-            # Lifestyle: enforce face-toward-camera so LatentSync has a mouth to sync
-            lipsync_hint = "face clearly visible toward camera, " if is_lifestyle else ""
+            # Lifestyle: medium/waist-up shot so face is large enough for LatentSync
+            lipsync_hint = "medium shot waist up, face large in frame, speaking to camera, " if is_lifestyle else ""
             # trigger_prefix MUST come first — activates the LoRA trained face
-            full_prompt  = f"{trigger_prefix}{shot_note}{cam_note}{speed_hint}{lipsync_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
+            full_prompt  = f"{trigger_prefix}{lipsync_hint}{cam_note}{speed_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
                 try:
@@ -844,41 +864,34 @@ def _run_generation(
             _download_url(clip_url, raw_video)
 
             if is_lifestyle:
-                # ── Step 1: upload raw Kling clip to R2 (needs public URL for PixVerse) ──
-                raw_r2_key     = f"videos/video_{video_id}/scene_{i}_raw.mp4"
-                raw_public_url = _upload_video_to_r2(raw_video, raw_r2_key)
-
-                # ── Step 2: PixVerse face swap — lock persona face onto motion clip ──
-                faceswap_video = out_dir / f"scene_{i}_faceswap.mp4"
-                faceswap_url   = None
-                # Use canonical face (single reference for all scenes = consistent face)
-                # Fall back to per-scene image only if canonical wasn't generated
-                face_ref_url = canonical_face_url or scene_img_url
-                if raw_public_url and face_ref_url:
+                # ── Lifestyle: Wan LoRA I2V → LatentSync ──
+                # Wan 2.2 I2V with native LoRA bakes the face in from frame 1.
+                # No PixVerse swap needed — face is consistent without post-processing.
+                wan_video = out_dir / f"scene_{i}_wan.mp4"
+                wan_url   = None
+                if lora_weights_url:
                     try:
-                        _log(video_id, f"Scene {i} PixVerse face swap: locking {'canonical' if canonical_face_url else 'scene'} face onto motion clip…")
-                        faceswap_url = _faceswap_video(raw_public_url, face_ref_url)
-                        _download_url(faceswap_url, faceswap_video)
-                        _log(video_id, f"Scene {i} face swap OK")
-                    except Exception as fs_exc:
-                        _log(video_id, f"Scene {i} face swap failed: {fs_exc} — using raw Kling clip")
-                        faceswap_video = raw_video
+                        _log(video_id, f"Scene {i} Wan LoRA I2V: generating face-locked motion…")
+                        wan_url = _generate_clip_wan_lora(scene_img_url, full_prompt, lora_weights_url, aspect_ratio)
+                        _download_url(wan_url, wan_video)
+                        _log(video_id, f"Scene {i} Wan LoRA I2V OK")
+                    except Exception as wan_exc:
+                        _log(video_id, f"Scene {i} Wan LoRA I2V failed: {wan_exc} — falling back to Kling clip")
+                        wan_video = raw_video
                 else:
-                    _log(video_id, f"Scene {i} face swap skipped (no raw_url or no face reference)")
-                    faceswap_video = raw_video
+                    wan_video = raw_video
 
-                # ── Step 3: LatentSync lip sync on the face-consistent clip ──
+                # ── LatentSync lip sync ──
                 if has_audio:
-                    # Upload face-swapped clip + audio to R2 for LatentSync
-                    fs_r2_key      = f"videos/video_{video_id}/scene_{i}_faceswap.mp4"
-                    fs_public_url  = _upload_video_to_r2(faceswap_video, fs_r2_key)
+                    wan_r2_key       = f"videos/video_{video_id}/scene_{i}_wan.mp4"
+                    wan_public_url   = _upload_video_to_r2(wan_video, wan_r2_key)
                     audio_public_url = _upload_audio_to_r2(audio_path, video_id)
 
                     synced_url = None
-                    if fs_public_url and audio_public_url:
+                    if wan_public_url and audio_public_url:
                         try:
                             _log(video_id, f"Scene {i} LatentSync: syncing mouth to voiceover…")
-                            synced_url = _generate_lipsync_on_video(fs_public_url, audio_public_url)
+                            synced_url = _generate_lipsync_on_video(wan_public_url, audio_public_url)
                             _log(video_id, f"Scene {i} LatentSync OK")
                         except Exception as ls_exc:
                             _log(video_id, f"Scene {i} LatentSync failed: {ls_exc} — merging audio only")
@@ -886,7 +899,7 @@ def _run_generation(
                     if synced_url:
                         _download_url(synced_url, scene_final)
                     else:
-                        _merge_av_cinematic(faceswap_video, audio_path, scene_final)
+                        _merge_av_cinematic(wan_video, audio_path, scene_final)
                 else:
                     # No audio — use face-swapped clip as final
                     import shutil
