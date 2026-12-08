@@ -38,37 +38,99 @@ Each scene object has EXACTLY these keys:
   "duration"        : 5
   "camera_move"     : one of: "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "over-shoulder"
   "mood"            : one of: "dramatic", "serene", "powerful", "intimate", "epic"
-  "scene_location"  : one line naming the location (e.g. "Private jet, 41,000 feet")
+  "scene_location"  : one line naming the location (e.g. "Private jet cabin, 41,000 feet")
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCENE 1 — ALWAYS A HOOK QUESTION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Scene index 0 voiceover MUST open with a direct question the audience has
+asked themselves but never heard answered. Start with one of these forms:
+  "Have you ever wondered why..."
+  "Why do some people..."
+  "What if I told you..."
+  "Do you know why..."
+
+The hook must be SHORT. One or two sentences. Stops the scroll instantly.
+Never start with a statement. Never start with the persona introducing themselves.
+
+EXAMPLE good hooks:
+  "Have you ever wondered why some people keep getting richer — no matter what happens?"
+  "Why do most people retire with nothing — even when they earned well?"
+  "What if the one thing stopping you from wealth is a single document you never wrote?"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 NARRATIVE STRUCTURE — ONE STORY, N ACTS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Before writing the scenes, decide ONE story this video tells. It must have:
-  - A clear starting point (something happens or begins)
-  - A journey or development (things unfold)
-  - A resolution (how it ended / what it meant)
+Scene 0: Hook question — grabs attention, poses the problem
+Scenes 1 to N-2: Body — the lesson, the evidence, the method
+Scene N-1: Close — the truth, the application, one sentence that lands
 
 All voiceover lines, read in order, must tell that story as a complete arc.
 If you read only the voiceovers one after another, they should read like a short
 first-person story — not unrelated observations.
 
-EXAMPLE of a coherent 2-scene story arc (F1 theme):
-  Scene 0 voiceover: "The call came at 6am. I was wheels up by noon, headed for the paddock."
-  Scene 1 voiceover: "By evening I was watching the replay on the boat. Some days just don't fit in a caption."
+EXAMPLE of a coherent 2-scene story arc (wealth theme):
+  Scene 0 voiceover: "Have you ever wondered why the rich keep getting richer — no matter what the economy does?"
+  Scene 1 voiceover: "It is not luck. They wrote their rules before markets moved. That document is the difference."
 
 EXAMPLE of a coherent 3-scene story arc (wealth theme):
-  Scene 0 voiceover: "Most people wait for permission. I decided at 23 that I would never be one of them."
-  Scene 1 voiceover: "The first principle is simple: assets pay you, liabilities cost you. Everything else is noise."
-  Scene 2 voiceover: "Now I teach it because nobody taught me. That changes today."
+  Scene 0 voiceover: "Why do most people never build real wealth — even when they earn good money?"
+  Scene 1 voiceover: "Because they buy things before they write rules. Write the rules first. What to buy. How much. When to sell."
+  Scene 2 voiceover: "The people who follow their rules when things get hard — those are the ones who compound. That is the whole method."
 
 EXAMPLE of a BAD disconnected script (REJECTED):
   Scene 0 voiceover: "The jet is the fastest way to think."
   Scene 1 voiceover: "The yacht is where it all makes sense."
-  → These lines have no story. Each scene is standalone. NEVER do this.
+  → These lines have no story and no hook. NEVER do this.
 
-The story should come DIRECTLY from the persona's skill sheet — their world,
-their specific experiences, their voice. Use real details from the sheet.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+VOICEOVER RULES — READ BEFORE WRITING ANY voiceover_text
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+RULE 1 — NO SCENE REFERENCES:
+The voiceover NEVER mentions where the persona is or what they are doing visually.
+FORBIDDEN: "as I step off", "here on the yacht", "sitting in this jet",
+           "on the terrace", "as I drive", "standing here", "on board".
+The viewer can see the scene. The voiceover teaches — it does not describe.
+
+RULE 2 — GLOBAL, NO INSTITUTIONS:
+Never name a national institution, government body, or country-specific regulator.
+No "Federal Reserve", "Bank of England", "SEC", "HMRC", or similar.
+Cite researchers and Nobel laureates by name only (e.g. "Markowitz, Nobel 1990").
+Principles must apply equally to a viewer in Lagos, Singapore, São Paulo, or London.
+
+RULE 3 — LANGUAGE LEVEL 3-4:
+Write at Level 3-4 English. Short sentences. Common, everyday words only.
+No complex vocabulary. No long clauses. If a 20-year-old in a second language
+can follow it on first listen, the script is correct.
+The lesson can be sophisticated. The language must be simple.
+
+RULE 4 — FIRST PERSON, CONVERSATIONAL:
+Direct, never boastful. Never states a price. Never uses "luxury", "amazing",
+"incredible", "stunning". Measured, dry when appropriate. Never trying too hard.
+20-35 words per scene.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LOCATION VARIETY — USE ALL OF THESE, ROTATE EACH VIDEO
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Do NOT default to jet exterior + yacht every time. Pick from this full list:
+  - Inside private jet cabin (seated, turns to camera)
+  - Driving a luxury car (one hand on wheel, glances to camera)
+  - Superyacht deck (walking toward camera, stern railing)
+  - Private jet air-stairs (descending, turns at bottom)
+  - Helicopter interior (turns from window to camera)
+  - Penthouse terrace at night (city lights behind)
+  - Private estate gravel drive (walks toward camera)
+  - Michelin restaurant table (leans forward, speaks to camera)
+  - Family office / private library (seated in armchair)
+  - Hotel presidential suite (stands by floor-to-ceiling window)
+  - Chauffeur car rear seat (speaks to camera, city passing behind)
+  - Private airport lounge (walks through, face toward camera)
+
+Each scene in one video should be a DIFFERENT location from this list.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 HOW TO WRITE A VISUAL PROMPT — FACE TOWARD CAMERA, BODY MOVING
@@ -93,19 +155,9 @@ RIGHT: "Three-quarter shot, a well-dressed man at the superyacht stern TURNS
 ALWAYS in every visual_prompt:
 - Face TOWARD camera — lips must be visible for lip sync
 - Person in motion — walking forward, turning, body moving
-- Full body or 3/4 shot — not chest-up portrait
+- Waist-up or 3/4 shot — face must be large enough for lip sync
 - "natural speed", "face toward camera", "addressing the viewer"
 - Light description — the AI needs to render lips clearly
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-VOICEOVER — THE PERSONA TELLS THEIR STORY
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-Each voiceover line is ONE PART of the story — it must connect to the previous
-and lead into the next. First person, direct, conversational, never boastful.
-Never states a price. Never uses "luxury", "amazing", "incredible", "stunning".
-British cadence — measured, dry when appropriate, never trying too hard.
-20-35 words per scene.
 """
 
 
@@ -151,11 +203,13 @@ def write_lifestyle_script(
         "   NEVER start with camera moves or environment descriptions.\n\n"
         + story_instruction + "\n\n"
         "RULES:\n"
-        f"1. {n} different locations from the skill sheet.\n"
-        "2. Person physically present, face toward camera in every scene.\n"
-        "3. voiceover_text: 20-35 words, first-person, conversational, never boastful.\n"
+        f"1. {n} DIFFERENT locations — pick from the full location list in the system prompt. No repeats.\n"
+        "2. Person physically present, face toward camera, waist-up or 3/4 shot in every scene.\n"
+        "3. voiceover_text: 20-35 words, first-person, simple language (Level 3-4 English).\n"
         f"4. The {n} voiceovers form ONE coherent story arc — not {n} separate thoughts.\n"
-        f"5. Return EXACTLY {n} scene objects in the JSON array — no more, no less.\n\n"
+        f"5. Scene 0 voiceover MUST be a hook question ('Have you ever wondered...', 'Why do...', 'What if...').\n"
+        "6. Voiceover NEVER mentions the location, what the persona is doing, or any national institution.\n"
+        f"7. Return EXACTLY {n} scene objects in the JSON array — no more, no less.\n\n"
         "Return the STORY line, then ONLY the JSON array. No other text.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
