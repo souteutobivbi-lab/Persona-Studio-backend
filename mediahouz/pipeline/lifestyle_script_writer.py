@@ -24,11 +24,12 @@ GROQ_MODELS = [
     "gemma2-9b-it",
 ]
 
-SYSTEM_PROMPT = """You are a director writing a 20-second short film — not a mood board.
-The 4 scenes are 4 ACTS of ONE story. When played in sequence they form a complete
+SYSTEM_PROMPT = """You are a director writing a short film — not a mood board.
+The scenes are ACTS of ONE story. When played in sequence they form a complete
 narrative with a beginning, middle and end. The persona is the protagonist.
 
 OUTPUT FORMAT: Return ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
+The number of scenes is specified in the user message — follow it exactly.
 
 Each scene object has EXACTLY these keys:
   "index"           : integer starting from 0
@@ -40,31 +41,31 @@ Each scene object has EXACTLY these keys:
   "scene_location"  : one line naming the location (e.g. "Private jet, 41,000 feet")
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NARRATIVE STRUCTURE — ONE STORY IN 4 ACTS
+NARRATIVE STRUCTURE — ONE STORY, N ACTS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Before writing the scenes, decide ONE story this video tells. It must have:
   - A clear starting point (something happens or begins)
   - A journey or development (things unfold)
-  - A peak or turning point (the reason this day was different)
   - A resolution (how it ended / what it meant)
 
-The 4 voiceover lines, read in order, must tell that story as a complete arc.
+All voiceover lines, read in order, must tell that story as a complete arc.
 If you read only the voiceovers one after another, they should read like a short
-first-person story — not 4 unrelated observations.
+first-person story — not unrelated observations.
 
-EXAMPLE of a coherent story arc (F1 theme):
-  Scene 0 voiceover: "The call came at 6am. I was wheels up by noon."
-  Scene 1 voiceover: "They gave me the garage pass. I've never stood this close to a car doing 300."
-  Scene 2 voiceover: "In the debrief room, the data tells a different story than the grandstand ever could."
-  Scene 3 voiceover: "By evening I was watching the replay on the boat. Some days just don't fit in a caption."
+EXAMPLE of a coherent 2-scene story arc (F1 theme):
+  Scene 0 voiceover: "The call came at 6am. I was wheels up by noon, headed for the paddock."
+  Scene 1 voiceover: "By evening I was watching the replay on the boat. Some days just don't fit in a caption."
+
+EXAMPLE of a coherent 3-scene story arc (wealth theme):
+  Scene 0 voiceover: "Most people wait for permission. I decided at 23 that I would never be one of them."
+  Scene 1 voiceover: "The first principle is simple: assets pay you, liabilities cost you. Everything else is noise."
+  Scene 2 voiceover: "Now I teach it because nobody taught me. That changes today."
 
 EXAMPLE of a BAD disconnected script (REJECTED):
   Scene 0 voiceover: "The jet is the fastest way to think."
-  Scene 1 voiceover: "Monaco always has this energy."
-  Scene 2 voiceover: "The paddock is a different world."
-  Scene 3 voiceover: "The yacht is where it all makes sense."
-  → These 4 lines have no story. Each scene is standalone. NEVER do this.
+  Scene 1 voiceover: "The yacht is where it all makes sense."
+  → These lines have no story. Each scene is standalone. NEVER do this.
 
 The story should come DIRECTLY from the persona's skill sheet — their world,
 their specific experiences, their voice. Use real details from the sheet.
@@ -114,43 +115,47 @@ def write_lifestyle_script(
     num_scenes: int = 4,
 ) -> List[Dict[str, Any]]:
     """
-    Read a lifestyle persona skill sheet and generate a 4-scene cinematic
+    Read a lifestyle persona skill sheet and generate an n-scene cinematic
     video script where the persona is physically present and active in every scene.
+    num_scenes controls how many acts the story is broken into (2-6).
     """
     skill_sheet = Path(skill_sheet_path).read_text(encoding="utf-8")
+    n = max(2, min(int(num_scenes), 6))
+    indices = ", ".join(str(x) for x in range(n))
 
     if situation:
         story_instruction = (
             f'The story is about: "{situation}". '
-            f'Build all 4 scenes as a narrative arc around this specific moment or theme. '
-            f'The 4 voiceovers must tell this story from start to finish.'
+            f'Build all {n} scenes as a narrative arc around this specific moment or theme. '
+            f'The {n} voiceovers must tell this story from start to finish.'
         )
     else:
         story_instruction = (
             "Choose ONE story this persona lived — a specific day, trip, or experience "
-            "from their skill sheet. Build all 4 scenes as a 4-act narrative arc of that story. "
-            "The 4 voiceovers must read as one continuous first-person account when played in sequence."
+            f"from their skill sheet. Build all {n} scenes as a {n}-act narrative arc of that story. "
+            f"The {n} voiceovers must read as one continuous first-person account when played in sequence."
         )
 
     user_msg = (
-        "Write a 4-scene short film script — ONE story, 4 acts.\n\n"
+        f"Write a {n}-scene short film script — ONE story, {n} acts.\n\n"
         "STEP 1: Decide the story. Write it as one sentence before the JSON:\n"
         "  'STORY: [one sentence describing the narrative arc]'\n\n"
-        "STEP 2: Break the story into 4 scenes (index 0, 1, 2, 3), each at a different "
+        f"STEP 2: Break the story into exactly {n} scenes (index {indices}), each at a different "
         "location, each advancing the narrative.\n\n"
-        "⚠️  THE 4 VOICEOVERS MUST CONNECT:\n"
+        f"⚠️  THE {n} VOICEOVERS MUST CONNECT:\n"
         "   Reading them in order must tell the full story.\n"
         "   Each line must reference or lead into the next.\n"
-        "   FORBIDDEN: 4 standalone observations with no narrative link.\n\n"
+        f"   FORBIDDEN: {n} standalone observations with no narrative link.\n\n"
         "⚠️  EVERY visual_prompt MUST start with the PERSON:\n"
         "   'A well-dressed man in a dark bespoke suit [action]...'\n"
         "   NEVER start with camera moves or environment descriptions.\n\n"
         + story_instruction + "\n\n"
         "RULES:\n"
-        "1. 4 different locations from the skill sheet.\n"
-        "2. Person physically present and facing camera in every scene.\n"
+        f"1. {n} different locations from the skill sheet.\n"
+        "2. Person physically present, face toward camera in every scene.\n"
         "3. voiceover_text: 20-35 words, first-person, conversational, never boastful.\n"
-        "4. The 4 voiceovers form ONE coherent story arc — not 4 separate thoughts.\n\n"
+        f"4. The {n} voiceovers form ONE coherent story arc — not {n} separate thoughts.\n"
+        f"5. Return EXACTLY {n} scene objects in the JSON array — no more, no less.\n\n"
         "Return the STORY line, then ONLY the JSON array. No other text.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
@@ -205,6 +210,15 @@ def write_lifestyle_script(
         "moves through the scene with quiet authority, the camera tracking at shoulder level",
     ]
 
+    # Enforce exact scene count — trim if model over-generated, pad if under
+    scenes = scenes[:n]
+    while len(scenes) < n:
+        base = scenes[-1].copy() if scenes else {}
+        base["visual_prompt"]   = ""
+        base["voiceover_text"]  = ""
+        base["scene_location"]  = ""
+        scenes.append(base)
+
     for i, s in enumerate(scenes):
         s["index"]    = i
         s["duration"] = 5  # API only accepts 5s or 10s; 5s per scene is correct
@@ -240,5 +254,3 @@ if __name__ == "__main__":
     situation = sys.argv[2] if len(sys.argv) > 2 else ""
     scenes    = write_lifestyle_script(Path(sheet), situation=situation)
     print(json.dumps(scenes, indent=2))
-
-
