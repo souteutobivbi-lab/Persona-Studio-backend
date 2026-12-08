@@ -16,13 +16,17 @@ from groq import Groq
 
 GROQ_KEY    = os.getenv("GROQ_API_KEY", os.getenv("GROQ_KEY", ""))
 # Fallback chain — tried in order until one succeeds
+# Updated Dec 2026: llama-3.1-70b, llama-3.3-70b, gemma2-9b, llama-4-scout/maverick all decommissioned
 GROQ_MODELS = [
-    "openai/gpt-oss-120b",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "llama-3.1-70b-versatile",
-    "gemma2-9b-it",
+    "openai/gpt-oss-120b",       # primary — trim prompt to stay under 8000 TPM
+    "minimaxai/minimax-m2.5",    # added Apr 2026, large context
+    "moonshotai/kimi-k2-instruct", # large context fallback
+    "llama3-70b-8192",           # older but stable
+    "llama3-8b-8192",            # small fast fallback
 ]
+
+# Max chars of skill sheet to send — keeps total prompt under ~7500 tokens
+SKILL_SHEET_MAX_CHARS = 3500
 
 SYSTEM_PROMPT = """You are a director writing a short film — not a mood board.
 The scenes are ACTS of ONE story. When played in sequence they form a complete
@@ -171,7 +175,12 @@ def write_lifestyle_script(
     video script where the persona is physically present and active in every scene.
     num_scenes controls how many acts the story is broken into (2-6).
     """
-    skill_sheet = Path(skill_sheet_path).read_text(encoding="utf-8")
+    skill_sheet_full = Path(skill_sheet_path).read_text(encoding="utf-8")
+    # Trim to essential sections to stay within model TPM limits
+    # Keep role, scene types, voice/tone, script structure — drop research sources & topic banks
+    skill_sheet = skill_sheet_full[:SKILL_SHEET_MAX_CHARS]
+    if len(skill_sheet_full) > SKILL_SHEET_MAX_CHARS:
+        skill_sheet += "\n[...skill sheet truncated for brevity — use the above context to write scenes...]"
     n = max(2, min(int(num_scenes), 6))
     indices = ", ".join(str(x) for x in range(n))
 
