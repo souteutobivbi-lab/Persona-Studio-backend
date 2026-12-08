@@ -32,7 +32,7 @@ Each scene object has EXACTLY these keys:
   "narration"     : ""
 
 HOW TO WRITE A VISUAL PROMPT THAT GENERATES SPECTACULAR INTERIORS:
-Do NOT write furniture brand names — the video AI ignores them.
+Do NOT write furniture brand names - the video AI ignores them.
 Instead describe what the camera actually SEES in physical, visual terms:
 
 WRONG: "Minotti sofa in bouclé"
@@ -56,11 +56,11 @@ ALWAYS describe:
 - LIGHT hitting surfaces (golden light raking across the marble, warm glow reflecting in the glass)
 - DEPTH and LAYERS (foreground sofa, mid-ground fireplace, background glass wall with view)
 
-SCENE STRUCTURE — generate exactly 4 scenes:
+SCENE STRUCTURE - generate exactly N scenes (N is specified in the user message):
 
-  Scene 0 — THE ARRIVAL (EXTERIOR ONLY — CAMERA IN MOTION):
+  Scene 0 - THE ARRIVAL (EXTERIOR ONLY - CAMERA IN MOTION):
 
-    HOW TO WRITE SCENE 0 — WRONG vs RIGHT:
+    HOW TO WRITE SCENE 0 - WRONG vs RIGHT:
 
     WRONG: "Beverly Hills estate at golden hour, a sleek limestone facade with floor-to-ceiling glass..."
     WHY WRONG: This describes a static picture. The video AI will generate a still image, not movement.
@@ -75,13 +75,13 @@ SCENE STRUCTURE — generate exactly 4 scenes:
 
     RIGHT: "Camera tracks smoothly forward from the iron entrance gates, the sprawling white render
     and glass mansion ahead growing to fill the entire frame, twin rows of pencil cypresses lining
-    the approach, terracotta gravel crunching beneath, the building revealing itself — wing by wing —
+    the approach, terracotta gravel crunching beneath, the building revealing itself - wing by wing -
     as the camera advances, ochre sunlight flooding the facade, upper windows glowing gold."
 
     STRUCTURE YOUR SCENE 0 PROMPT LIKE THIS:
     1. BEGIN with the camera action: "Camera glides / tracks / moves slowly / drifts forward..."
     2. NAME what the camera is moving THROUGH (driveway, gates, garden path, motor court)
-    3. DESCRIBE the mansion ahead — its scale, materials, number of storeys, wings visible
+    3. DESCRIBE the mansion ahead - its scale, materials, number of storeys, wings visible
     4. ADD depth: what flanks the approach (hedges, trees, water features, parked cars)
     5. DESCRIBE the light on the facade and sky above
     6. END with the destination growing closer (front door, entrance portico, steps ahead)
@@ -89,24 +89,24 @@ SCENE STRUCTURE — generate exactly 4 scenes:
     The visual_prompt for Scene 0 MUST begin with "Camera" followed by a movement verb.
     NEVER begin with the building name, the location, or a description of the facade.
 
-  Scene 1 — THE SHOWPIECE INTERIOR:
+  Scene 1 - THE SHOWPIECE INTERIOR:
     The single most spectacular interior space for this specific location and property type.
-    Choose something unexpected — NOT always the living room.
+    Choose something unexpected - NOT always the living room.
     Options: wine cellar with atmospheric lighting, home cinema with deep seating,
     indoor pool under glass ceiling, chef kitchen with marble island, grand staircase atrium,
     home spa with stone plunge pool, library with floor-to-ceiling shelving.
-    Describe the FULL ROOM — wide enough to show scale. Name every visible surface and object
+    Describe the FULL ROOM - wide enough to show scale. Name every visible surface and object
     in physical visual terms. Golden or dramatic light. Camera moves slowly through the space.
 
-  Scene 2 — THE LIVING HEART:
+  Scene 2 - THE LIVING HEART:
     A different room from Scene 1. The main living space or master suite.
     Must feel like the cover of Architectural Digest.
     Describe the enormous curved sofa, the coffee table, the fireplace, the artwork on the wall,
     the curtains, the floor, the ceiling height, the view through the glass.
-    Every object described in physical terms — size, material, colour, texture.
+    Every object described in physical terms - size, material, colour, texture.
     Camera pulls back slowly to reveal the full scale of the room.
 
-  Scene 3 — THE OUTDOOR MONEY SHOT:
+  Scene 3 - THE OUTDOOR MONEY SHOT:
     The outdoor space that makes this property unforgettable.
     Must be DIFFERENT from any water shown in Scene 1.
     Options: infinity pool dissolving into the view, terrace with outdoor dining set for no one,
@@ -116,8 +116,8 @@ SCENE STRUCTURE — generate exactly 4 scenes:
 
 STRICT RULES:
 - No two scenes can show the same TYPE of space
-- Scene 0 is ALWAYS exterior — never interior
-- Never say "luxurious", "stunning", "beautiful" — show it, don't label it
+- Scene 0 is ALWAYS exterior - never interior
+- Never say "luxurious", "stunning", "beautiful" - show it, don't label it
 - No people, no estate agents, no prices, no text overlays, no drone shots
 - Every interior scene must describe at least 5 specific visible objects with their materials and colours
 """
@@ -142,17 +142,18 @@ def write_skill_script(
              "Pick a specific, vivid one with strong visual character."
     )
 
+    indices = ", ".join(str(i) for i in range(num_scenes))
     user_msg = (
-        "Read this skill sheet completely. Generate exactly {num_scenes} scene objects � the exact number is in this message.\n\n"
+        f"Read this skill sheet completely. Generate exactly {num_scenes} scene objects with index {indices}.\n\n"
         + location_instruction + "\n\n"
         "CRITICAL: Each scene must show a completely different type of space. "
-        "Describe every interior in physical visual terms — size, material, colour, texture, light. "
+        "Describe every interior in physical visual terms - size, material, colour, texture, light. "
         "Make each prompt rich enough that an AI video model can render a spectacular room.\n\n"
         "SCENE 0 RULE: The visual_prompt for Scene 0 MUST begin with the word 'Camera' followed "
         "by a movement verb (glides, tracks, moves, drifts). It must describe the camera travelling "
         "TOWARD the mansion from the driveway or street. Never begin Scene 0 with the building name "
-        "or a description of the facade. The camera is moving — write what it sees as it moves.\n\n"
-        "Return ONLY the JSON array of 4 objects. No thinking. No explanation. No markdown.\n\n"
+        "or a description of the facade. The camera is moving - write what it sees as it moves.\n\n"
+        f"Return ONLY the JSON array of {num_scenes} objects. No thinking. No explanation. No markdown.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
 
@@ -180,11 +181,11 @@ def write_skill_script(
 
     # Scene 0: the model writes camera movement as the last clause in a long
     # comma-separated sentence. Split on commas, pull the motion clause(s) to
-    # the front, then reassemble — the content is fully AI-generated, just reordered.
+    # the front, then reassemble - the content is fully AI-generated, just reordered.
     if scenes and scenes[0].get("index", 0) == 0:
         s0 = scenes[0]
         prompt = s0.get("visual_prompt", "").rstrip(". ")
-        # Split on commas, semicolons, and sentence boundaries — covers all model styles
+        # Split on commas, semicolons, and sentence boundaries - covers all model styles
         motion_pattern = re.compile(
             r'\b(camera|glides?|drifts?|push(?:es)?\s+in|pull(?:s)?\s+back|'
             r'dolly|crane|slowly\s+moves?|moves?\s+(forward|slowly|toward)|'
@@ -216,4 +217,3 @@ if __name__ == "__main__":
     location = sys.argv[2] if len(sys.argv) > 2 else ""
     scenes   = write_skill_script(Path(sheet), location=location)
     print(json.dumps(scenes, indent=2))
-
