@@ -145,6 +145,16 @@ class Template(SQLModel, table=True):
 
 def create_db():
     SQLModel.metadata.create_all(engine)
+    # Safe column migrations — ignored if column already exists
+    from sqlalchemy import text
+    with engine.begin() as conn:
+        for col_sql in [
+            "ALTER TABLE persona ADD COLUMN lora_trigger_word VARCHAR DEFAULT ''",
+        ]:
+            try:
+                conn.execute(text(col_sql))
+            except Exception:
+                pass
 
 
 def get_session():
