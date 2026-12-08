@@ -31,7 +31,7 @@ narrative with a beginning, middle and end. The persona is the protagonist.
 OUTPUT FORMAT: Return ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
 
 Each scene object has EXACTLY these keys:
-  "index"           : integer 0, 1, 2, 3
+  "index"           : integer starting from 0
   "visual_prompt"   : string, max 150 words — describes what the AI video model renders
   "voiceover_text"  : string, 20-35 words — the persona speaking THIS SCENE'S line of the story
   "duration"        : 5
@@ -240,3 +240,5 @@ if __name__ == "__main__":
     situation = sys.argv[2] if len(sys.argv) > 2 else ""
     scenes    = write_lifestyle_script(Path(sheet), situation=situation)
     print(json.dumps(scenes, indent=2))
+
+

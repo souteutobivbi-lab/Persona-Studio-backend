@@ -96,7 +96,8 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
                 scenes = write_lifestyle_script(tmp_path, situation=body.situation or body.location or "", num_scenes=num_scenes)
             else:
                 from skill_script_writer import write_skill_script
-                scenes = write_skill_script(tmp_path, location=body.location)
+                num_scenes = max(2, min(int(body.scenes_count or 4), 6))
+                scenes = write_skill_script(tmp_path, location=body.location, num_scenes=num_scenes)
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -175,3 +176,4 @@ def delete_script(script_id: int, user: User = Depends(get_current_user), sessio
         raise HTTPException(404, "Script not found")
     session.delete(s); session.commit()
     return {"deleted": script_id}
+

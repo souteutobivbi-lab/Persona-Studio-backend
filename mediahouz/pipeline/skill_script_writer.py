@@ -143,7 +143,7 @@ def write_skill_script(
     )
 
     user_msg = (
-        "Read this skill sheet completely. Generate exactly 4 scene objects with index 0, 1, 2, 3.\n\n"
+        "Read this skill sheet completely. Generate exactly {num_scenes} scene objects — the exact number is in this message.\n\n"
         + location_instruction + "\n\n"
         "CRITICAL: Each scene must show a completely different type of space. "
         "Describe every interior in physical visual terms â€” size, material, colour, texture, light. "
@@ -216,3 +216,4 @@ if __name__ == "__main__":
     location = sys.argv[2] if len(sys.argv) > 2 else ""
     scenes   = write_skill_script(Path(sheet), location=location)
     print(json.dumps(scenes, indent=2))
+
