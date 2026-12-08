@@ -779,6 +779,7 @@ def _run_generation(
             scene_note  = scene.get("scene_note", "")
 
             trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
+            trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
             char_prefix  = f"{character_description}, " if character_description else ""
             outfit_note  = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note      = f"background: {background}, " if background else ""
@@ -1038,6 +1039,7 @@ def start_generation(
     lora_style            = body.visual_style or "Cinematic Gold"
     lora_weights_url      = ""
     lora_trigger_word     = ""
+    lora_trigger_word     = ""
     voice_id              = DEFAULT_VOICE_ID
     character_description = ""
 
@@ -1047,6 +1049,11 @@ def start_generation(
             lora_style = persona.lora_style or lora_style
             if getattr(persona, "lora_weights_url", None):
                 lora_weights_url = persona.lora_weights_url
+            if getattr(persona, "lora_trigger_word", None):
+                lora_trigger_word = persona.lora_trigger_word
+            elif lora_weights_url:
+                slug_part = lora_weights_url.split("/")[-1].split(":")[0]
+                lora_trigger_word = slug_part.replace("-", "_")
             if getattr(persona, "lora_trigger_word", None):
                 lora_trigger_word = persona.lora_trigger_word
             elif lora_weights_url:
