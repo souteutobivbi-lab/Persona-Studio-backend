@@ -486,13 +486,9 @@ def _lipsync_chunked_image(
         chunk_path = out_dir / f"chunk_{i}.mp4"
         synced_url = None
 
-        # Try VEED Fabric first (image + audio → lip-synced talking head)
+        # LatentSync on chunk (cheap: $0.005/sec)
         try:
-            result = _fal.subscribe(
-                "veed/fabric-1.0",
-                arguments={"image_url": portrait_r2_url, "audio_url": chunk_audio_r2},
-            )
-            synced_url = (result.get("video") or {}).get("url") or result.get("url")
+            synced_url = _generate_lipsync_on_video(portrait_r2_url, chunk_audio_r2)
         except Exception:
             pass
 
@@ -681,25 +677,23 @@ def _run_generation(
                     import fal_client as _fal
                     clip_url = None
 
-                    # VEED Fabric 1.0 — direct replacement for Flashtalk:
-                    # portrait image + full audio → full-length lip-synced video, one call
+                    # LatentSync — lip sync portrait image + audio ($0.005/sec vs VEED $0.08/sec)
                     try:
-                        _log(video_id, "Trying VEED Fabric 1.0…")
-                        result = _fal.subscribe(
-                            "veed/fabric-1.0",
-                            arguments={
-                                "image_url": portrait_stable_url,
-                                "audio_url": audio_public_url,
-                                "resolution": "720p",
-                            },
-                        )
-                        _log(video_id, f"VEED Fabric raw result: {result}")
-                        clip_url = (result.get("video") or {}).get("url") or result.get("url") or result.get("video_url")
-                        if not clip_url:
-                            raise RuntimeError(f"No URL in result: {result}")
-                        _log(video_id, f"VEED Fabric succeeded: {clip_url}")
+                        _log(video_id, "Trying LatentSync for talking head…")
+                        # First generate a 5s I2V clip to give LatentSync a video to work with
+                        raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
+                        if raw_clip_url:
+                            raw_r2_key = f"videos/video_{video_id}/th_raw.mp4"
+                            th_raw = out_dir / "th_raw.mp4"
+                            _download_url(raw_clip_url, th_raw)
+                            raw_r2_url = _upload_video_to_r2(th_raw, raw_r2_key)
+                            if raw_r2_url:
+                                synced = _generate_lipsync_on_video(raw_r2_url, audio_public_url)
+                                if synced:
+                                    clip_url = synced
+                                    _log(video_id, f"LatentSync talking head succeeded: {clip_url}")
                     except Exception as e:
-                        _log(video_id, f"VEED Fabric failed: {e}")
+                        _log(video_id, f"LatentSync talking head failed: {e}")
 
                     # Fallback: Wav2Lip (image + audio)
                     if not clip_url:
