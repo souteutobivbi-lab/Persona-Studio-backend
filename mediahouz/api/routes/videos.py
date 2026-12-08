@@ -593,8 +593,9 @@ def _run_generation(
     aspect_ratio: str,
     lora_style: str,
     lora_weights_url: str,        # fal LoRA weights URL (trained once per persona)
+    lora_trigger_word: str,       # trigger token prepended to every Flux LoRA prompt
     voice_id: str,                # ElevenLabs voice id
-    character_description: str,   # trigger token + physical description for prompt prefix
+    character_description: str,   # physical description for prompt prefix
     mode: str = "",               # "talking_head" enables lip sync pipeline
     voiceover_enabled: bool = True,  # cinematic: generate TTS narration per scene
 ):
@@ -631,13 +632,14 @@ def _run_generation(
             background = first.get("background", "")
             shot_type  = first.get("shot_type", "Medium shot")
             camera_dir = first.get("camera_dir", "To camera")
+            trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
             char_prefix = f"{character_description}, " if character_description else ""
             outfit_note = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note     = f"background: {background}, " if background else ""
             # For talking head, force direct eye contact and clean frontal framing
             # so Hedra has the best possible portrait to work with
             cam_note = "looking directly into the camera, direct eye contact, " if camera_dir == "To camera" else f"{camera_dir}, "
-            portrait_prompt = f"{shot_type}, {cam_note}{char_prefix}{outfit_note}{bg_note}sharp focus on face, {style_sfx}"
+            portrait_prompt = f"{trigger_prefix}{shot_type}, {cam_note}{char_prefix}{outfit_note}{bg_note}sharp focus on face, {style_sfx}"
             _log(video_id, f"Portrait prompt: {portrait_prompt}")
 
             # Generate persona portrait image via LoRA, then immediately upload to R2
@@ -779,7 +781,6 @@ def _run_generation(
             scene_note  = scene.get("scene_note", "")
 
             trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
-            trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
             char_prefix  = f"{character_description}, " if character_description else ""
             outfit_note  = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note      = f"background: {background}, " if background else ""
@@ -790,6 +791,7 @@ def _run_generation(
             speed_hint   = "natural movement speed, real-time motion, "
             # Lifestyle: enforce face-toward-camera so LatentSync has a mouth to sync
             lipsync_hint = "face clearly visible toward camera, " if is_lifestyle else ""
+            # trigger_prefix MUST come first — activates the LoRA trained face
             full_prompt  = f"{trigger_prefix}{shot_note}{cam_note}{speed_hint}{lipsync_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
@@ -1038,8 +1040,7 @@ def start_generation(
     # ── Resolve persona → lora_style, lora_weights_url, voice, character desc ──
     lora_style            = body.visual_style or "Cinematic Gold"
     lora_weights_url      = ""
-    lora_trigger_word     = ""
-    lora_trigger_word     = ""
+    lora_trigger_word     = ""   # trigger token used in Flux LoRA prompts
     voice_id              = DEFAULT_VOICE_ID
     character_description = ""
 
@@ -1052,11 +1053,8 @@ def start_generation(
             if getattr(persona, "lora_trigger_word", None):
                 lora_trigger_word = persona.lora_trigger_word
             elif lora_weights_url:
-                slug_part = lora_weights_url.split("/")[-1].split(":")[0]
-                lora_trigger_word = slug_part.replace("-", "_")
-            if getattr(persona, "lora_trigger_word", None):
-                lora_trigger_word = persona.lora_trigger_word
-            elif lora_weights_url:
+                # Fallback for personas trained before trigger_word was stored:
+                # derive from the model slug — "owner/john-doe-lora:version" → "john_doe_lora"
                 slug_part = lora_weights_url.split("/")[-1].split(":")[0]
                 lora_trigger_word = slug_part.replace("-", "_")
             if getattr(persona, "character_description", None):
@@ -1096,7 +1094,7 @@ def start_generation(
         target=_run_generation,
         args=(
             video.id, scenes, body.model, body.aspect_ratio,
-            lora_style, lora_weights_url, voice_id, character_description,
+            lora_style, lora_weights_url, lora_trigger_word, voice_id, character_description,
             body.mode or "",
             body.voiceover_enabled,
         ),
