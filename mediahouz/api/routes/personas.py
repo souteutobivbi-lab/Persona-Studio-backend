@@ -526,6 +526,7 @@ def start_lora_training(
 
     p.lora_training_status = "training"
     p.lora_weights_url     = ""
+    p.lora_trigger_word    = trigger_word
     session.add(p); session.commit()
 
     threading.Thread(

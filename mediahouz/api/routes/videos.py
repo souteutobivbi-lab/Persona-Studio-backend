@@ -778,6 +778,7 @@ def _run_generation(
             camera_dir  = scene.get("camera_dir", "")
             scene_note  = scene.get("scene_note", "")
 
+            trigger_prefix = f"{lora_trigger_word}, " if lora_trigger_word else ""
             char_prefix  = f"{character_description}, " if character_description else ""
             outfit_note  = f"wearing {wardrobe}, " if wardrobe else ""
             bg_note      = f"background: {background}, " if background else ""
@@ -788,7 +789,7 @@ def _run_generation(
             speed_hint   = "natural movement speed, real-time motion, "
             # Lifestyle: enforce face-toward-camera so LatentSync has a mouth to sync
             lipsync_hint = "face clearly visible toward camera, " if is_lifestyle else ""
-            full_prompt  = f"{shot_note}{cam_note}{speed_hint}{lipsync_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
+            full_prompt  = f"{trigger_prefix}{shot_note}{cam_note}{speed_hint}{lipsync_hint}{char_prefix}{outfit_note}{bg_note}{extra_note}{visual_desc}, {style_sfx}"
 
             if lora_weights_url:
                 try:
@@ -1036,6 +1037,7 @@ def start_generation(
     # ── Resolve persona → lora_style, lora_weights_url, voice, character desc ──
     lora_style            = body.visual_style or "Cinematic Gold"
     lora_weights_url      = ""
+    lora_trigger_word     = ""
     voice_id              = DEFAULT_VOICE_ID
     character_description = ""
 
@@ -1045,6 +1047,11 @@ def start_generation(
             lora_style = persona.lora_style or lora_style
             if getattr(persona, "lora_weights_url", None):
                 lora_weights_url = persona.lora_weights_url
+            if getattr(persona, "lora_trigger_word", None):
+                lora_trigger_word = persona.lora_trigger_word
+            elif lora_weights_url:
+                slug_part = lora_weights_url.split("/")[-1].split(":")[0]
+                lora_trigger_word = slug_part.replace("-", "_")
             if getattr(persona, "character_description", None):
                 character_description = persona.character_description
             if getattr(persona, "elevenlabs_voice_id", None):

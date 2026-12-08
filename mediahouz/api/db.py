@@ -69,6 +69,7 @@ class Persona(SQLModel, table=True):
     elevenlabs_voice_id:  str   = ""     # ElevenLabs voice id for this persona
     lora_training_id:     str   = ""     # Replicate training job id
     lora_training_status: str   = "none" # none | training | ready | failed
+    lora_trigger_word:    str   = ""     # trigger token used when training
     signature_situations: str   = "[]"   # JSON list
     recurring_prop: str         = ""
     skillsheet_id: Optional[int] = None
