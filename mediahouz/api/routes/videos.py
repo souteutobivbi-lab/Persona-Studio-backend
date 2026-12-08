@@ -148,10 +148,12 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     }
     endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/image-to-video")
 
-    # Duration format: Luma uses "5s"/"10s"; all other models use plain integer string "5"/"10"
+    # Duration format: Luma uses "5s"/"10s"; Kling I2V only supports 5s max
     dur_val = max(int(duration), 3)
     if model == "luma-ray3":
         duration_str = "10s" if dur_val >= 8 else "5s"
+    elif model in ("kling-v3", "kling-v2", "kling-v4"):
+        duration_str = "5"   # Kling I2V: 10s not supported with start image
     else:
         duration_str = str(min(dur_val, 15))
     result = _fal_post(endpoint, {
@@ -781,7 +783,7 @@ def _run_generation(
             progress = 10 + int(75 * i / len(scenes))
             _update(current_scene=i, progress=progress)
 
-            duration    = 10 if is_lifestyle else int(scene.get("duration", 5))
+            duration    = 5  # Kling I2V max is 5s; use 2 scenes for sufficient content
             visual_desc = scene.get("visual_description") or scene.get("prompt") or ""
             voiceover   = scene.get("voiceover_text") or scene.get("narration") or ""
             wardrobe    = scene.get("wardrobe", "")
