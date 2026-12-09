@@ -96,6 +96,7 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
     Returns a URL to the generated image.
     """
     import fal_client
+    _ledger_add("flux_images")
 
     # Map aspect ratio string to fal image_size
     size_map = {
@@ -163,6 +164,7 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
         "duration": duration_str,
         "aspect_ratio": aspect_ratio,
     }
+    _ledger_add("i2v_clips")
     if negative_prompt and model in ("kling-v3", "kling-v2", "kling-v4"):
         payload["negative_prompt"] = negative_prompt
     try:
@@ -195,6 +197,7 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
         "veo-3.1-lite":      "fal-ai/veo3.1/fast/text-to-video",       # fixed: was fal-ai/veo2 (dead)
     }
     endpoint = model_map.get(model, "fal-ai/kling-video/v3/pro/text-to-video")
+    _ledger_add("t2v_clips")
 
     # Duration format: Luma uses "5s"/"10s"; all other models use plain integer string "5"/"10"
     dur_val = max(int(duration), 3)
@@ -273,6 +276,7 @@ def _auto_narrate(visual_description: str, scene_index: int, total_scenes: int) 
 
 
 def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
+    _ledger_add("tts_calls")
     """Generate TTS audio for a scene. Returns True if successful."""
     if not text or not ELEVENLABS_API_KEY:
         return False
@@ -327,6 +331,28 @@ def _upload_image_to_r2(image_path: Path, key: str) -> str | None:
         return None
     except Exception:
         return None
+
+
+# ── Paid-call ledger: counts every billable API call made while generating ONE video ──
+# Read the "PAID CALL SUMMARY" line at the end of the video's log, then compare it with the
+# fal.ai usage dashboard. If the dashboard shows more calls than the summary, the extra
+# calls did not come from this pipeline run (e.g. a duplicate request or a restarted worker).
+_ledger = threading.local()
+
+
+def _ledger_add(kind: str, units: float = 1.0):
+    d = getattr(_ledger, "d", None)
+    if d is not None:
+        d[kind] = d.get(kind, 0) + units
+
+
+def _ledger_summary(video_id: int, note: str = ""):
+    d = getattr(_ledger, "d", None) or {}
+    fabric_rate = 0.08 if FABRIC_RESOLUTION == "480p" else 0.15
+    parts = [f"{k}={round(v, 1) if isinstance(v, float) else v}" for k, v in sorted(d.items())]
+    fab_cost = d.get("fabric_seconds", 0) * fabric_rate
+    _log(video_id, f"PAID CALL SUMMARY{(' (' + note + ')') if note else ''}: "
+                   f"{', '.join(parts) or 'none'} | Fabric est. ${fab_cost:.2f} at {FABRIC_RESOLUTION}")
 
 
 def _log(video_id: int, msg: str):
@@ -447,7 +473,7 @@ def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
     return url
 
 
-FABRIC_RESOLUTION = os.getenv("FABRIC_RESOLUTION", "720p")   # "480p" ($0.08/s) or "720p" ($0.15/s)
+FABRIC_RESOLUTION = os.getenv("FABRIC_RESOLUTION", "480p")   # "480p" ($0.08/s, default) or "720p" ($0.15/s)
 
 
 def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "") -> str:
@@ -456,6 +482,7 @@ def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "
     The output video is exactly as long as the audio. Returns the video URL.
     """
     import fal_client
+    _ledger_add("fabric_calls")
     result = fal_client.subscribe(
         "veed/fabric-1.0",
         arguments={
@@ -716,8 +743,9 @@ def _run_generation(
                     setattr(v, k, val)
                 s.add(v); s.commit()
 
+    _ledger.d = {}
     _update(status="generating", progress=5)
-    _log(video_id, f"_run_generation called: mode={mode!r} scenes={len(scenes) if scenes else 0} lora_weights_url={bool(lora_weights_url)} voice_id={voice_id!r}")
+    _log(video_id, f"_run_generation called (pid={os.getpid()}, thread={threading.get_ident()}): mode={mode!r} scenes={len(scenes) if scenes else 0} lora_weights_url={bool(lora_weights_url)} voice_id={voice_id!r}")
 
     scene_videos = []
 
@@ -786,6 +814,7 @@ def _run_generation(
                     # VEED Fabric: portrait + full script audio -> talking video as long as the audio
                     try:
                         _log(video_id, f"Trying VEED Fabric ({FABRIC_RESOLUTION}) for talking head…")
+                        _ledger_add("fabric_seconds", _audio_duration(full_audio_path))
                         clip_url = _generate_fabric_talking(portrait_stable_url, audio_public_url)
                         _log(video_id, f"Fabric talking head succeeded: {clip_url}")
                     except Exception as e:
@@ -796,6 +825,7 @@ def _run_generation(
                     if not clip_url:
                         try:
                             _log(video_id, "Trying Wav2Lip…")
+                            _ledger_add("wav2lip_calls")
                             result = _fal.subscribe(
                                 "fal-ai/wav2lip",
                                 arguments={"face_image_url": portrait_stable_url, "audio_url": audio_public_url},
@@ -836,6 +866,7 @@ def _run_generation(
                 raise RuntimeError("Talking head: no audio generated")
 
             _update(progress=95)
+            _ledger_summary(video_id, "talking head")
             total_secs = int(_audio_duration(full_audio_path)) or 30
             r2_key = f"videos/video_{video_id}/final.mp4"
             try:
@@ -944,6 +975,7 @@ def _run_generation(
                         if not audio_public_url:
                             raise RuntimeError("could not upload audio to a public URL")
                         _log(video_id, f"Scene {i} Fabric ({FABRIC_RESOLUTION}): image + voiceover -> talking clip…")
+                        _ledger_add("fabric_seconds", _audio_duration(audio_path))
                         fabric_url = _generate_fabric_talking(scene_img_url, audio_public_url)
                         _download_url(fabric_url, scene_final)
                         _log(video_id, f"Scene {i} Fabric OK")
@@ -1007,6 +1039,8 @@ def _run_generation(
         except Exception:
             pass
 
+        _ledger_summary(video_id, "lifestyle/cinematic")
+
         # ── Step E: Upload to R2 ──────────────────────────────────────────
         r2_key = f"videos/video_{video_id}/final.mp4"
         try:
@@ -1025,6 +1059,7 @@ def _run_generation(
     except Exception as exc:
         import traceback
         _log(video_id, f"PIPELINE ERROR: {exc}\n{traceback.format_exc()}")
+        _ledger_summary(video_id, "ended in error")
         _update(status="error", error=str(exc), finished_at=datetime.utcnow())
 
 
@@ -1061,6 +1096,25 @@ def start_generation(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
+    # ── Duplicate-submit guard ────────────────────────────────────────────────
+    # A double-click, or the browser retrying a slow request, would otherwise start a second
+    # FULL paid generation of the same video. If the same user already started a video with
+    # the same title/persona/model in the last 3 minutes and it is still running, reuse it.
+    from datetime import timedelta
+    recent = session.exec(
+        select(Video).where(
+            Video.user_id == user.id,
+            Video.title == body.title,
+            Video.persona_id == body.persona_id,
+            Video.model == body.model,
+            Video.status.in_(["pending", "generating"]),
+            Video.created_at >= datetime.utcnow() - timedelta(minutes=3),
+        )
+    ).first()
+    if recent:
+        print(f"[videos] duplicate submit ignored - reusing video {recent.id}", flush=True)
+        return {"video_id": recent.id, "status": recent.status, "credits_deducted": 0, "duplicate": True}
+
     # ── Resolve scenes ────────────────────────────────────────────────────────
     scenes = []
 
