@@ -134,19 +134,20 @@ Speak TO the viewer: use "you", "your", or plain statements and commands.
 LOCATION VARIETY — USE ALL OF THESE, ROTATE EACH VIDEO
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Do NOT default to jet exterior + yacht every time. Pick from this full list:
-  - Inside private jet cabin (seated, turns to camera)
-  - Driving a luxury car (one hand on wheel, glances to camera)
-  - Superyacht deck (walking toward camera, stern railing)
-  - Private jet air-stairs (descending, turns at bottom)
-  - Helicopter interior (turns from window to camera)
-  - Penthouse terrace at night (city lights behind)
-  - Private estate gravel drive (walks toward camera)
-  - Michelin restaurant table (leans forward, speaks to camera)
-  - Family office / private library (seated in armchair)
-  - Hotel presidential suite (stands by floor-to-ceiling window)
-  - Chauffeur car rear seat (speaks to camera, city passing behind)
-  - Private airport lounge (walks through, face toward camera)
+Do NOT default to jet exterior + yacht every time. Pick from this full list.
+The persona is always STILL (standing or seated) and faces the camera:
+  - Inside private jet cabin (seated in a leather seat, facing camera)
+  - Rear seat of a chauffeur car (seated, facing camera, city softly passing behind)
+  - Superyacht deck (standing still at the stern railing, facing camera)
+  - Beside a private jet on the apron (standing still, jet behind)
+  - Helicopter interior (seated, facing camera, skyline in the window)
+  - Penthouse terrace at night (standing still, city lights behind)
+  - Private estate front steps (standing still, manor behind)
+  - Michelin restaurant table (seated, leans slightly forward, facing camera)
+  - Family office / private library (seated in armchair, facing camera)
+  - Hotel presidential suite (standing still by floor-to-ceiling window)
+  - Private airport lounge (seated or standing still, facing camera)
+  - Luxury car parked at a marina or hotel entrance (standing beside it, facing camera)
 
 Each scene in one video should be a DIFFERENT location from this list.
 
@@ -154,28 +155,27 @@ Each scene in one video should be a DIFFERENT location from this list.
 HOW TO WRITE A VISUAL PROMPT — FACE TOWARD CAMERA, BODY MOVING
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-The persona is LIP-SYNCED — their face must be visible and roughly toward the camera.
-But they are also ACTIVE and MOVING — not a static portrait.
+The persona is LIP-SYNCED, so the persona stays nearly STILL and faces the camera.
+The MOTION comes from the world around them: other people moving in the background,
+water, traffic, engines, light, and a slow camera push-in. The persona only makes small
+natural movements: a slight nod, a small hand gesture, a breath.
 
-The ideal shot: person in motion, face toward lens — striding forward, turning to
-speak, moving through an environment while addressing the viewer.
-
-WRONG: "Man walks away from camera toward jet."
-RIGHT: "Full body shot, a sharply dressed man in a dark bespoke suit strides
-        TOWARD the camera across the tarmac, Gulfstream G700 behind him, face
-        forward, natural pace, afternoon sun on his face, camera holds steady"
-
-WRONG: "Man at yacht railing looks at the sea."
-RIGHT: "Three-quarter shot, a well-dressed man at the superyacht stern TURNS
-        toward camera with a relaxed expression, wind in his jacket, Mediterranean
-        wake behind, natural speed, face toward lens, real and unhurried"
+WRONG: "Man strides toward the camera across the tarmac."      (walking breaks lip sync)
+WRONG: "Man turns from the ocean to face the camera."          (head turns break lip sync)
+RIGHT: "Medium shot from the waist up, a well-dressed man in a dark bespoke suit stands
+        still at the superyacht stern railing, facing the camera, head upright, small
+        hand gesture, guests moving softly out of focus behind him, wake and horizon,
+        golden Mediterranean light, slow push-in"
+RIGHT: "Medium shot, a well-dressed man in a dark bespoke suit sits in a leather seat
+        inside a private jet cabin, facing the camera, head level, a flight attendant
+        passing softly out of focus behind him, warm cabin light, slow push-in"
 
 ALWAYS in every visual_prompt:
-- Face TOWARD camera — lips must be visible for lip sync
-- Person in motion — walking forward, turning, body moving
-- Waist-up or 3/4 shot — face must be large enough for lip sync
-- "natural speed", "face toward camera", "addressing the viewer"
-- Light description — the AI needs to render lips clearly
+- Persona standing or seated STILL. NEVER walking, striding, descending, driving or turning.
+- Face toward the camera, almost straight on (slight 3/4 angle at most), head upright.
+- Waist-up medium shot: the face must be large for lip sync.
+- Other people softly out of focus in the background, doing something natural.
+- Light description so lips and eyes render clearly.
 """
 
 
@@ -236,7 +236,7 @@ def write_lifestyle_script(
         + story_instruction + "\n\n"
         "RULES:\n"
         f"1. {n} DIFFERENT locations from the location list in the system prompt. No repeats.\n"
-        "2. Person physically present, face toward camera, waist-up or 3/4 shot in every scene.\n"
+        "2. Person standing or seated STILL (never walking or turning away), face toward camera, waist-up shot in every scene.\n"
         "3. voiceover_text: 10-13 words MAXIMUM per scene, simple Level 3-4 English.\n"
         "4. Scene 0 MUST be a hook question ('Have you ever wondered...', 'Why do...').\n"
         "5. The middle scene(s) give ONE practical action the viewer can take.\n"
@@ -308,10 +308,10 @@ def write_lifestyle_script(
         "A sharply dressed man",
     ]
     LOCATION_ANCHORS = [
-        "steps from a private jet onto the tarmac",
-        "walks slowly through the space, unhurried, at ease",
-        "stands at the edge, one hand resting lightly on the rail",
-        "moves through the scene with quiet authority, the camera tracking at shoulder level",
+        "sits still in a leather seat, facing the camera, head upright",
+        "stands still, facing the camera, head upright, small natural hand gesture",
+        "stands still beside the railing, facing the camera, head level",
+        "sits still, facing the camera, slight lean forward, head upright",
     ]
 
     # Enforce exact scene count — trim if model over-generated, pad if under

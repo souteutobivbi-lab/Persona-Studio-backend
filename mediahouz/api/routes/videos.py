@@ -87,7 +87,7 @@ FAL_KEY = os.getenv("FAL_KEY", "")
 # ── Replicate helpers ─────────────────────────────────────────────────────────
 REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
 
-def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio: str) -> str:
+def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio: str, lora_scale: float = 0.85) -> str:
     """
     Generate a scene image via fal.ai Flux Dev LoRA.
     The LoRA weights lock the character's face+body permanently — trained once
@@ -109,7 +109,7 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
         "fal-ai/flux-lora",
         arguments={
             "prompt": prompt,
-            "loras": [{"path": lora_weights_url, "scale": 0.85}],
+            "loras": [{"path": lora_weights_url, "scale": lora_scale}],
             "image_size": image_size,
             "num_inference_steps": 28,
             "guidance_scale": 3.5,
@@ -132,7 +132,8 @@ def _fal_post(endpoint: str, payload: dict, timeout: int = 300) -> dict:
     return result
 
 
-def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
+def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio: str, model: str,
+                       negative_prompt: str = "") -> str:
     """Image-to-video: animate a scene image into a clip. Returns video URL."""
     # Verified fal endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
@@ -156,12 +157,21 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
         duration_str = "5"   # Kling I2V: 10s not supported with start image
     else:
         duration_str = str(min(dur_val, 15))
-    result = _fal_post(endpoint, {
+    payload = {
         "image_url": image_url,
         "prompt": prompt,
         "duration": duration_str,
         "aspect_ratio": aspect_ratio,
-    }, timeout=360)
+    }
+    if negative_prompt and model in ("kling-v3", "kling-v2", "kling-v4"):
+        payload["negative_prompt"] = negative_prompt
+    try:
+        result = _fal_post(endpoint, payload, timeout=360)
+    except Exception:
+        if "negative_prompt" not in payload:
+            raise
+        payload.pop("negative_prompt")   # endpoint rejected the field - retry without it
+        result = _fal_post(endpoint, payload, timeout=360)
 
     video = result.get("video") or {}
     url = video.get("url") if isinstance(video, dict) else video
@@ -827,26 +837,13 @@ def _run_generation(
         # These use I2V motion clips + LatentSync lip sync (not static VEED Fabric portraits)
         is_lifestyle = any("scene_location" in s for s in scenes)
 
-        # ── Generate ONE canonical LoRA portrait used as face-swap reference for ALL lifestyle scenes ──
-        # Using the same reference image across every scene ensures the face stays consistent.
-        # Each scene generates its own motion image (different location/pose) but face swap
-        # always pulls from this single canonical face, not the per-scene image which may drift.
-        canonical_face_url = None
-        if is_lifestyle and lora_weights_url:
-            try:
-                _log(video_id, "Generating canonical LoRA face reference for all scenes…")
-                canon_prompt = (
-                    f"{lora_trigger_word}, " if lora_trigger_word else ""
-                ) + f"close-up portrait, {character_description}, direct eye contact, sharp facial detail, neutral expression, {style_sfx}"
-                canonical_face_url = _generate_scene_image_lora(lora_weights_url, canon_prompt, "1:1")
-                _log(video_id, f"Canonical face URL: {canonical_face_url}")
-            except Exception as e:
-                _log(video_id, f"Canonical face generation failed: {e} — will use per-scene image")
+        # NOTE: every scene gets its OWN Flux LoRA image below (trigger word + LoRA weights).
+        # Nothing is inherited from scene 1. The old unused 'canonical face' image was removed.
 
         if is_lifestyle:
             # Lifestyle pipeline: Wan LoRA I2V (face locked natively via LoRA weights) →
             # LatentSync for lip sync. PixVerse swap no longer needed.
-            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | Wan LoRA I2V → LatentSync")
+            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | per-scene Flux LoRA → Kling I2V → VEED Lipsync 2.0")
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
         for i, scene in enumerate(scenes):
@@ -877,23 +874,38 @@ def _run_generation(
             # - Slight turn toward camera: looks natural, not a passport photo
             # - Mouth slightly open/talking: primes LatentSync to expect speech
             lipsync_hint = (
-                "three-quarter angle facing camera, waist-up medium shot, "
-                "face large and clearly visible, mouth slightly open as if speaking, "
-                "turning naturally toward lens, natural posture, "
+                "medium shot from the waist up, person standing or seated still, "
+                "facing the camera almost straight on with only a slight three-quarter angle, "
+                "head upright and level, eyes toward the lens, face large and sharp, "
+                "mouth relaxed and slightly open as if mid-sentence, "
             ) if is_lifestyle else ""
-            bg_activity  = "rich luxury background with depth, other people visible in background, authentic environment, " if is_lifestyle else ""
+            bg_activity  = (
+                "busy luxury setting, well-dressed people softly out of focus far behind the person, "
+            ) if is_lifestyle else ""
             # trigger_prefix MUST come first — activates the LoRA trained face
             full_prompt  = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {style_sfx}"
+            # Lifestyle faces need a stronger LoRA pull than the default 0.85
+            img_lora_scale = 1.0 if is_lifestyle else 0.85
+            # Kling gets a MOTION prompt only (re-describing the person invites it to redraw the face).
+            motion_prompt = (
+                "The person speaks calmly and directly to the camera, face toward the lens, head steady and upright, "
+                "lips moving naturally as they talk, only small natural hand gestures, body mostly still, "
+                "people in the background move naturally, real-time natural speed, slow gentle camera push-in"
+            )
+            motion_negative = (
+                "walking, turning away, head turned, profile view, looking away, looking down, closed eyes, "
+                "face distortion, morphing face, changing identity, slow motion, text, watermark"
+            )
 
             if lora_weights_url:
                 try:
-                    scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
+                    scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio, img_lora_scale)
                     _log(video_id, f"Scene {i} LoRA image OK")
                 except Exception as lora_exc:
                     # #2 FIX: log LoRA failures so we can diagnose which scenes fail
                     _log(video_id, f"Scene {i} LoRA image FAILED: {lora_exc} — retrying once")
                     try:
-                        scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio)
+                        scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio, img_lora_scale)
                         _log(video_id, f"Scene {i} LoRA image OK on retry")
                     except Exception as retry_exc:
                         _log(video_id, f"Scene {i} LoRA retry also failed: {retry_exc} — using T2V fallback (no face lock)")
@@ -915,12 +927,15 @@ def _run_generation(
             has_audio   = voiceover_enabled and voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
             raw_video   = out_dir / f"scene_{i}_raw.mp4"
 
-            if scene_img_url:
-                clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
-            else:
-                clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
-
-            _download_url(clip_url, raw_video)
+            # Lifestyle scenes generate their Kling clip below, so skip the raw clip here
+            # (it used to be generated twice: double the cost and the wait). The raw clip is
+            # only made for lifestyle when there is no LoRA image to animate.
+            if not (is_lifestyle and scene_img_url):
+                if scene_img_url:
+                    clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
+                else:
+                    clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
+                _download_url(clip_url, raw_video)
 
             if is_lifestyle:
                 # ── Lifestyle: Wan LoRA I2V → LatentSync ──
@@ -930,12 +945,19 @@ def _run_generation(
                 # Keep clips at 5s — face drift is minimal within that window.
                 kling_video = out_dir / f"scene_{i}_kling.mp4"
                 try:
-                    _log(video_id, f"Scene {i} Kling I2V: generating natural motion from LoRA image…")
-                    kling_clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, "kling-v3")
+                    if not scene_img_url:
+                        raise RuntimeError("no LoRA image for this scene")
+                    _log(video_id, f"Scene {i} Kling I2V: animating this scene's own LoRA image…")
+                    kling_clip_url = _generate_clip_i2v(
+                        scene_img_url, motion_prompt, duration, aspect_ratio, "kling-v3",
+                        negative_prompt=motion_negative,
+                    )
                     _download_url(kling_clip_url, kling_video)
                     _log(video_id, f"Scene {i} Kling I2V OK")
                 except Exception as kling_exc:
                     _log(video_id, f"Scene {i} Kling I2V failed: {kling_exc} — using raw fallback")
+                    if not raw_video.exists():
+                        _download_url(_generate_clip_t2v(full_prompt, duration, aspect_ratio, model), raw_video)
                     kling_video = raw_video
 
                 # ── LatentSync lip sync ──
@@ -947,11 +969,11 @@ def _run_generation(
                     synced_url = None
                     if wan_public_url and audio_public_url:
                         try:
-                            _log(video_id, f"Scene {i} LatentSync: syncing mouth to voiceover…")
+                            _log(video_id, f"Scene {i} lip sync: syncing mouth to voiceover…")
                             synced_url = _generate_lipsync_on_video(wan_public_url, audio_public_url)
-                            _log(video_id, f"Scene {i} LatentSync OK")
+                            _log(video_id, f"Scene {i} lip sync OK")
                         except Exception as ls_exc:
-                            _log(video_id, f"Scene {i} LatentSync failed: {ls_exc} — merging audio only")
+                            _log(video_id, f"Scene {i} lip sync failed: {ls_exc} — merging audio only")
 
                     if synced_url:
                         _download_url(synced_url, scene_final)
