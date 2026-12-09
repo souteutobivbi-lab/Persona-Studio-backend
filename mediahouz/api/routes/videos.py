@@ -447,6 +447,29 @@ def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
     return url
 
 
+FABRIC_RESOLUTION = os.getenv("FABRIC_RESOLUTION", "720p")   # "480p" ($0.08/s) or "720p" ($0.15/s)
+
+
+def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "") -> str:
+    """
+    VEED Fabric 1.0: still image + speech audio -> talking video, mouth synced to the audio.
+    The output video is exactly as long as the audio. Returns the video URL.
+    """
+    import fal_client
+    result = fal_client.subscribe(
+        "veed/fabric-1.0",
+        arguments={
+            "image_url":  image_url,
+            "audio_url":  audio_url,
+            "resolution": resolution or FABRIC_RESOLUTION,
+        },
+    )
+    url = _extract_video_url(result)
+    if not url:
+        raise RuntimeError(f"Fabric returned no video. Result: {result}")
+    return url
+
+
 def _extract_video_url(result) -> str:
     """Pull a video URL out of the different result shapes fal lipsync models return."""
     if not isinstance(result, dict):
@@ -760,23 +783,14 @@ def _run_generation(
                     import fal_client as _fal
                     clip_url = None
 
-                    # LatentSync — lip sync portrait image + audio ($0.005/sec vs VEED $0.08/sec)
+                    # VEED Fabric: portrait + full script audio -> talking video as long as the audio
                     try:
-                        _log(video_id, "Trying LatentSync for talking head…")
-                        # First generate a 5s I2V clip to give LatentSync a video to work with
-                        raw_clip_url = _generate_clip_i2v(portrait_stable_url, portrait_prompt, 5, aspect_ratio, model)
-                        if raw_clip_url:
-                            raw_r2_key = f"videos/video_{video_id}/th_raw.mp4"
-                            th_raw = out_dir / "th_raw.mp4"
-                            _download_url(raw_clip_url, th_raw)
-                            raw_r2_url = _upload_video_to_r2(th_raw, raw_r2_key)
-                            if raw_r2_url:
-                                synced = _generate_lipsync_on_video(raw_r2_url, audio_public_url)
-                                if synced:
-                                    clip_url = synced
-                                    _log(video_id, f"LatentSync talking head succeeded: {clip_url}")
+                        _log(video_id, f"Trying VEED Fabric ({FABRIC_RESOLUTION}) for talking head…")
+                        clip_url = _generate_fabric_talking(portrait_stable_url, audio_public_url)
+                        _log(video_id, f"Fabric talking head succeeded: {clip_url}")
                     except Exception as e:
-                        _log(video_id, f"LatentSync talking head failed: {e}")
+                        _log(video_id, f"Fabric talking head failed: {e}")
+                        clip_url = None
 
                     # Fallback: Wav2Lip (image + audio)
                     if not clip_url:
@@ -834,7 +848,7 @@ def _run_generation(
             return
 
         # ── Lifestyle flag: scenes from lifestyle_script_writer carry scene_location ─
-        # These use I2V motion clips + LatentSync lip sync (not static VEED Fabric portraits)
+        # Each scene: its own Flux LoRA image + its own voiceover -> VEED Fabric talking clip
         is_lifestyle = any("scene_location" in s for s in scenes)
 
         # NOTE: every scene gets its OWN Flux LoRA image below (trigger word + LoRA weights).
@@ -843,7 +857,7 @@ def _run_generation(
         if is_lifestyle:
             # Lifestyle pipeline: Wan LoRA I2V (face locked natively via LoRA weights) →
             # LatentSync for lip sync. PixVerse swap no longer needed.
-            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | per-scene Flux LoRA → Kling I2V → VEED Lipsync 2.0")
+            _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | per-scene Flux LoRA -> VEED Fabric ({FABRIC_RESOLUTION})")
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
         for i, scene in enumerate(scenes):
@@ -886,16 +900,6 @@ def _run_generation(
             full_prompt  = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {style_sfx}"
             # Lifestyle faces need a stronger LoRA pull than the default 0.85
             img_lora_scale = 1.0 if is_lifestyle else 0.85
-            # Kling gets a MOTION prompt only (re-describing the person invites it to redraw the face).
-            motion_prompt = (
-                "The person speaks calmly and directly to the camera, face toward the lens, head steady and upright, "
-                "lips moving naturally as they talk, only small natural hand gestures, body mostly still, "
-                "people in the background move naturally, real-time natural speed, slow gentle camera push-in"
-            )
-            motion_negative = (
-                "walking, turning away, head turned, profile view, looking away, looking down, closed eyes, "
-                "face distortion, morphing face, changing identity, slow motion, text, watermark"
-            )
 
             if lora_weights_url:
                 try:
@@ -927,62 +931,38 @@ def _run_generation(
             has_audio   = voiceover_enabled and voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
             raw_video   = out_dir / f"scene_{i}_raw.mp4"
 
-            # Lifestyle scenes generate their Kling clip below, so skip the raw clip here
-            # (it used to be generated twice: double the cost and the wait). The raw clip is
-            # only made for lifestyle when there is no LoRA image to animate.
-            if not (is_lifestyle and scene_img_url):
-                if scene_img_url:
-                    clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
-                else:
-                    clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
-                _download_url(clip_url, raw_video)
+            _log(video_id, f"Scene {i} LoRA image URL: {scene_img_url}")
 
             if is_lifestyle:
-                # ── Lifestyle: Wan LoRA I2V → LatentSync ──
-                # Wan 2.2 I2V with native LoRA bakes the face in from frame 1.
-                # No PixVerse swap needed — face is consistent without post-processing.
-                # Kling I2V: natural real-time motion, LoRA image is frame 1 so face starts perfect.
-                # Keep clips at 5s — face drift is minimal within that window.
-                kling_video = out_dir / f"scene_{i}_kling.mp4"
-                try:
-                    if not scene_img_url:
-                        raise RuntimeError("no LoRA image for this scene")
-                    _log(video_id, f"Scene {i} Kling I2V: animating this scene's own LoRA image…")
-                    kling_clip_url = _generate_clip_i2v(
-                        scene_img_url, motion_prompt, duration, aspect_ratio, "kling-v3",
-                        negative_prompt=motion_negative,
-                    )
-                    _download_url(kling_clip_url, kling_video)
-                    _log(video_id, f"Scene {i} Kling I2V OK")
-                except Exception as kling_exc:
-                    _log(video_id, f"Scene {i} Kling I2V failed: {kling_exc} — using raw fallback")
-                    if not raw_video.exists():
-                        _download_url(_generate_clip_t2v(full_prompt, duration, aspect_ratio, model), raw_video)
-                    kling_video = raw_video
+                # ── Lifestyle: this scene's own LoRA image + this scene's voiceover -> VEED Fabric ──
+                # Fabric animates the LoRA image itself, so the face IS the LoRA face, and the mouth
+                # is generated from the audio. The clip is exactly as long as the voiceover.
+                scene_done = False
+                if scene_img_url and has_audio:
+                    try:
+                        audio_public_url = _upload_audio_to_r2(audio_path, video_id)
+                        if not audio_public_url:
+                            raise RuntimeError("could not upload audio to a public URL")
+                        _log(video_id, f"Scene {i} Fabric ({FABRIC_RESOLUTION}): image + voiceover -> talking clip…")
+                        fabric_url = _generate_fabric_talking(scene_img_url, audio_public_url)
+                        _download_url(fabric_url, scene_final)
+                        _log(video_id, f"Scene {i} Fabric OK")
+                        scene_done = True
+                    except Exception as fab_exc:
+                        _log(video_id, f"Scene {i} Fabric failed: {fab_exc} — falling back to {model} + audio merge")
 
-                # ── LatentSync lip sync ──
-                if has_audio:
-                    kling_r2_key     = f"videos/video_{video_id}/scene_{i}_kling.mp4"
-                    wan_public_url   = _upload_video_to_r2(kling_video, kling_r2_key)
-                    audio_public_url = _upload_audio_to_r2(audio_path, video_id)
-
-                    synced_url = None
-                    if wan_public_url and audio_public_url:
-                        try:
-                            _log(video_id, f"Scene {i} lip sync: syncing mouth to voiceover…")
-                            synced_url = _generate_lipsync_on_video(wan_public_url, audio_public_url)
-                            _log(video_id, f"Scene {i} lip sync OK")
-                        except Exception as ls_exc:
-                            _log(video_id, f"Scene {i} lip sync failed: {ls_exc} — merging audio only")
-
-                    if synced_url:
-                        _download_url(synced_url, scene_final)
+                if not scene_done:
+                    # Fallback: animate with the selected video model, lay the audio over it (no lip sync)
+                    if scene_img_url:
+                        clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
                     else:
-                        _merge_av_cinematic(kling_video, audio_path, scene_final)
-                else:
-                    # No audio — use Kling clip as final
-                    import shutil
-                    shutil.copy2(str(kling_video), str(scene_final))
+                        clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
+                    _download_url(clip_url, raw_video)
+                    if has_audio:
+                        _merge_av_cinematic(raw_video, audio_path, scene_final)
+                    else:
+                        import shutil
+                        shutil.copy2(str(raw_video), str(scene_final))
 
             elif has_audio:
                 # Regular cinematic: audio track laid over clip, no lip sync
@@ -1022,6 +1002,10 @@ def _run_generation(
         )
 
         total_secs = sum(int(s.get("duration", 5)) for s in scenes)
+        try:   # Fabric clips are as long as each voiceover, so measure the real length
+            total_secs = int(round(_audio_duration(final))) or total_secs
+        except Exception:
+            pass
 
         # ── Step E: Upload to R2 ──────────────────────────────────────────
         r2_key = f"videos/video_{video_id}/final.mp4"
