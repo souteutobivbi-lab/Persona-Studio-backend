@@ -38,7 +38,7 @@ The number of scenes is specified in the user message — follow it exactly.
 Each scene object has EXACTLY these keys:
   "index"           : integer starting from 0
   "visual_prompt"   : string, max 150 words — describes what the AI video model renders
-  "voiceover_text"  : string, 20-35 words — the persona speaking THIS SCENE'S line of the story
+  "voiceover_text"  : string, 10-12 words MAXIMUM — one punchy sentence only, fits within 5s clip
   "duration"        : 5
   "camera_move"     : one of: "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "over-shoulder"
   "mood"            : one of: "dramatic", "serene", "powerful", "intimate", "epic"
@@ -75,14 +75,14 @@ All voiceover lines, read in order, must tell that story as a complete arc.
 If you read only the voiceovers one after another, they should read like a short
 first-person story — not unrelated observations.
 
-EXAMPLE of a coherent 2-scene story arc (wealth theme):
-  Scene 0 voiceover: "Have you ever wondered why the rich keep getting richer — no matter what the economy does?"
-  Scene 1 voiceover: "It is not luck. They wrote their rules before markets moved. That document is the difference."
+EXAMPLE of a coherent 2-scene story arc (wealth theme) — 10-12 words each:
+  Scene 0 voiceover: "Why do most people earn well but never build wealth?"
+  Scene 1 voiceover: "They buy before they write rules. The rules come first."
 
-EXAMPLE of a coherent 3-scene story arc (wealth theme):
-  Scene 0 voiceover: "Why do most people never build real wealth — even when they earn good money?"
-  Scene 1 voiceover: "Because they buy things before they write rules. Write the rules first. What to buy. How much. When to sell."
-  Scene 2 voiceover: "The people who follow their rules when things get hard — those are the ones who compound. That is the whole method."
+EXAMPLE of a coherent 3-scene story arc (wealth theme) — 10-12 words each:
+  Scene 0 voiceover: "Have you ever wondered why discipline beats intelligence every time?"
+  Scene 1 voiceover: "Because intelligence finds reasons. Discipline ignores them and executes."
+  Scene 2 voiceover: "Write your rules now, while you are calm. Follow them always."
 
 EXAMPLE of a BAD disconnected script (REJECTED):
   Scene 0 voiceover: "The jet is the fastest way to think."
@@ -111,10 +111,10 @@ No complex vocabulary. No long clauses. If a 20-year-old in a second language
 can follow it on first listen, the script is correct.
 The lesson can be sophisticated. The language must be simple.
 
-RULE 4 — FIRST PERSON, CONVERSATIONAL:
-Direct, never boastful. Never states a price. Never uses "luxury", "amazing",
-"incredible", "stunning". Measured, dry when appropriate. Never trying too hard.
-20-35 words per scene.
+RULE 4 — SHORT, PUNCHY, FIRST PERSON:
+10-12 words MAXIMUM per scene. One sentence. It must land in under 5 seconds.
+Direct, never boastful. No "luxury", "amazing", "incredible", "stunning".
+Think: billboard copy, not a paragraph. Every word must earn its place.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 LOCATION VARIETY — USE ALL OF THESE, ROTATE EACH VIDEO
@@ -214,7 +214,7 @@ def write_lifestyle_script(
         "RULES:\n"
         f"1. {n} DIFFERENT locations — pick from the full location list in the system prompt. No repeats.\n"
         "2. Person physically present, face toward camera, waist-up or 3/4 shot in every scene.\n"
-        "3. voiceover_text: 20-35 words, first-person, simple language (Level 3-4 English).\n"
+        "3. voiceover_text: 10-12 words MAXIMUM — one sentence, fits in 5 seconds at normal speech pace.\n"
         f"4. The {n} voiceovers form ONE coherent story arc — not {n} separate thoughts.\n"
         f"5. Scene 0 voiceover MUST be a hook question ('Have you ever wondered...', 'Why do...', 'What if...').\n"
         "6. Voiceover NEVER mentions the location, what the persona is doing, or any national institution.\n"

@@ -438,8 +438,26 @@ def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
 
 
 def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
-    """Use fal LatentSync on an existing video clip + audio → lip-synced video."""
+    """SyncLabs lip sync — handles off-angle faces and head movement far better than LatentSync."""
     import fal_client
+    # Try SyncLabs first (handles partial angles, head turns, motion)
+    try:
+        result = fal_client.subscribe(
+            "fal-ai/sync-lipsync",
+            arguments={
+                "video_url": video_url,
+                "audio_url": audio_url,
+                "model":     "sync-1.9.0-beta",  # latest SyncLabs model
+                "sync_mode": "bounce",             # re-times audio to match video length
+            },
+        )
+        url = (result.get("video") or {}).get("url") if isinstance(result.get("video"), dict) else result.get("video_url") or result.get("url")
+        if url:
+            return url
+    except Exception as sync_exc:
+        pass  # fall through to LatentSync
+
+    # Fallback: LatentSync (front-facing only)
     result = fal_client.subscribe(
         "fal-ai/latentsync",
         arguments={
@@ -450,7 +468,7 @@ def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
     video = result.get("video") or {}
     url = video.get("url") if isinstance(video, dict) else str(video)
     if not url:
-        raise RuntimeError(f"LatentSync returned no video. Result: {result}")
+        raise RuntimeError(f"Both SyncLabs and LatentSync failed. Last result: {result}")
     return url
 
 
