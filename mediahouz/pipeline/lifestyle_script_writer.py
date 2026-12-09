@@ -28,9 +28,9 @@ GROQ_MODELS = [
 # Max chars of skill sheet to send — keeps total prompt under ~7500 tokens
 SKILL_SHEET_MAX_CHARS = 3500
 
-SYSTEM_PROMPT = """You are a director writing a short film — not a mood board.
-The scenes are ACTS of ONE story. When played in sequence they form a complete
-narrative with a beginning, middle and end. The persona is the protagonist.
+SYSTEM_PROMPT = """You are writing a short teaching video for a wealth educator.
+The scenes are ACTS of ONE lesson: a hook, a lesson, a close. The persona TEACHES
+the viewer directly. The persona never tells a personal story about themselves.
 
 OUTPUT FORMAT: Return ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
 The number of scenes is specified in the user message — follow it exactly.
@@ -38,7 +38,7 @@ The number of scenes is specified in the user message — follow it exactly.
 Each scene object has EXACTLY these keys:
   "index"           : integer starting from 0
   "visual_prompt"   : string, max 150 words — describes what the AI video model renders
-  "voiceover_text"  : string, 10-12 words MAXIMUM — one punchy sentence only, fits within 5s clip
+  "voiceover_text"  : string, 10-13 words MAXIMUM — fits within a 5s clip; never uses "I" or "my"
   "duration"        : 5
   "camera_move"     : one of: "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "over-shoulder"
   "mood"            : one of: "dramatic", "serene", "powerful", "intimate", "epic"
@@ -52,10 +52,10 @@ Scene index 0 voiceover MUST open with a direct question the audience has
 asked themselves but never heard answered. Start with one of these forms:
   "Have you ever wondered why..."
   "Why do some people..."
-  "What if I told you..."
+  "What if the one thing..."
   "Do you know why..."
 
-The hook must be SHORT. One or two sentences. Stops the scroll instantly.
+The hook must be SHORT. One sentence. Stops the scroll instantly.
 Never start with a statement. Never start with the persona introducing themselves.
 
 EXAMPLE good hooks:
@@ -64,30 +64,35 @@ EXAMPLE good hooks:
   "What if the one thing stopping you from wealth is a single document you never wrote?"
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-NARRATIVE STRUCTURE — ONE STORY, N ACTS
+LESSON STRUCTURE — HOOK, LESSON, CLOSE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-Scene 0: Hook question — grabs attention, poses the problem
-Scenes 1 to N-2: Body — the lesson, the evidence, the method
-Scene N-1: Close — the truth, the application, one sentence that lands
+Pick ONE wealth lesson. Teach it in this order across the scenes:
 
-All voiceover lines, read in order, must tell that story as a complete arc.
-If you read only the voiceovers one after another, they should read like a short
-first-person story — not unrelated observations.
+Scene 0 (HOOK): a question that poses the problem.
+Middle scenes (LESSON): the ONE action the viewer can take. Specific and practical.
+Last scene (CLOSE): the result of doing it, or the truth that makes it stick.
 
-EXAMPLE of a coherent 2-scene story arc (wealth theme) — 10-12 words each:
-  Scene 0 voiceover: "Why do most people earn well but never build wealth?"
-  Scene 1 voiceover: "They buy before they write rules. The rules come first."
+With 2 scenes: Scene 0 = hook, Scene 1 = the action AND its result in one line.
+With 3 scenes: Scene 0 = hook, Scene 1 = the action, Scene 2 = the result.
+With 4+ scenes: hook, then one step of the lesson per scene, then the close.
 
-EXAMPLE of a coherent 3-scene story arc (wealth theme) — 10-12 words each:
-  Scene 0 voiceover: "Have you ever wondered why discipline beats intelligence every time?"
-  Scene 1 voiceover: "Because intelligence finds reasons. Discipline ignores them and executes."
-  Scene 2 voiceover: "Write your rules now, while you are calm. Follow them always."
+Every video must leave the viewer with ONE thing they can DO. Not inspiration.
+Instruction. Reading the voiceovers in order must feel like one tiny lesson.
 
-EXAMPLE of a BAD disconnected script (REJECTED):
-  Scene 0 voiceover: "The jet is the fastest way to think."
-  Scene 1 voiceover: "The yacht is where it all makes sense."
-  → These lines have no story and no hook. NEVER do this.
+EXAMPLE 2-scene lesson:
+  Scene 0: "Why do most people earn well but never build wealth?"
+  Scene 1: "They spend first. Pay yourself first, then invest it every month."
+
+EXAMPLE 3-scene lesson:
+  Scene 0: "Have you ever wondered why solving one problem can create lasting wealth?"
+  Scene 1: "Find a problem people pay to fix. Build one simple solution for it."
+  Scene 2: "Then make it work for more people. That is how wealth grows."
+
+EXAMPLE of a BAD script (REJECTED) — personal story, no lesson:
+  Scene 0: "Have you ever wondered why solving one problem creates lasting wealth?"
+  Scene 1: "Because I turned that problem into a product that scaled globally."
+  → Uses "I", tells a personal story, and gives the viewer nothing to do. NEVER do this.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 VOICEOVER RULES — READ BEFORE WRITING ANY voiceover_text
@@ -111,10 +116,19 @@ No complex vocabulary. No long clauses. If a 20-year-old in a second language
 can follow it on first listen, the script is correct.
 The lesson can be sophisticated. The language must be simple.
 
-RULE 4 — SHORT, PUNCHY, FIRST PERSON:
-10-12 words MAXIMUM per scene. One sentence. It must land in under 5 seconds.
+RULE 4 — SHORT, PUNCHY, TEACHING THE VIEWER:
+10-13 words MAXIMUM per scene. It must land in about 5 seconds when spoken calmly.
 Direct, never boastful. No "luxury", "amazing", "incredible", "stunning".
 Think: billboard copy, not a paragraph. Every word must earn its place.
+
+RULE 5 — NEVER "I", NEVER A PERSONAL STORY:
+The voiceover NEVER uses "I", "I'm", "I've", "my", "me", "we", "our" or "us".
+It NEVER says what the persona did, built, bought or achieved ("I turned...",
+"I built...", "my first..."). No claims about the persona's own past at all.
+Speak TO the viewer: use "you", "your", or plain statements and commands.
+  GOOD: "Pay yourself first. Invest it every month, before you spend."
+  GOOD: "Most people buy before they plan. Write the rules first."
+  BAD:  "I turned that problem into a product that scaled globally."
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 LOCATION VARIETY — USE ALL OF THESE, ROTATE EACH VIDEO
@@ -165,6 +179,21 @@ ALWAYS in every visual_prompt:
 """
 
 
+# Pronouns the voiceover must never use (no personal stories, speak TO the viewer)
+_FIRST_PERSON_RE = re.compile(
+    r"\b(I|I'm|I've|I'll|I'd|my|me|mine|myself|we|we're|we've|our|ours|us|let's)\b",
+    re.IGNORECASE,
+)
+
+
+def _first_person_violations(scenes) -> List[int]:
+    """Return indices of scenes whose voiceover uses first-person words."""
+    return [
+        i for i, sc in enumerate(scenes)
+        if _FIRST_PERSON_RE.search(str(sc.get("voiceover_text", "")))
+    ]
+
+
 def write_lifestyle_script(
     skill_sheet_path: Path,
     situation: str = "",
@@ -186,78 +215,90 @@ def write_lifestyle_script(
 
     if situation:
         story_instruction = (
-            f'The story is about: "{situation}". '
-            f'Build all {n} scenes as a narrative arc around this specific moment or theme. '
-            f'The {n} voiceovers must tell this story from start to finish.'
+            f'The lesson is about: "{situation}". '
+            f'Teach it across all {n} scenes: hook, lesson, close.'
         )
     else:
         story_instruction = (
-            "Choose ONE story this persona lived — a specific day, trip, or experience "
-            f"from their skill sheet. Build all {n} scenes as a {n}-act narrative arc of that story. "
-            f"The {n} voiceovers must read as one continuous first-person account when played in sequence."
+            "Choose ONE wealth lesson from the skill sheet's teaching pillars. "
+            f"Teach it across all {n} scenes: hook, lesson, close."
         )
 
     user_msg = (
-        f"Write a {n}-scene short film script — ONE story, {n} acts.\n\n"
-        "STEP 1: Decide the story. Write it as one sentence before the JSON:\n"
-        "  'STORY: [one sentence describing the narrative arc]'\n\n"
-        f"STEP 2: Break the story into exactly {n} scenes (index {indices}), each at a different "
-        "location, each advancing the narrative.\n\n"
-        f"⚠️  THE {n} VOICEOVERS MUST CONNECT:\n"
-        "   Reading them in order must tell the full story.\n"
-        "   Each line must reference or lead into the next.\n"
-        f"   FORBIDDEN: {n} standalone observations with no narrative link.\n\n"
-        "⚠️  EVERY visual_prompt MUST start with the PERSON:\n"
+        f"Write a {n}-scene teaching video script. ONE lesson, {n} scenes.\n\n"
+        "STEP 1: Write the lesson as one sentence before the JSON:\n"
+        "  'LESSON: [the one thing the viewer will learn to do]'\n\n"
+        f"STEP 2: Split it into exactly {n} scenes (index {indices}): "
+        "hook question, then the lesson, then the close. Each scene at a different location.\n\n"
+        "EVERY visual_prompt MUST start with the PERSON:\n"
         "   'A well-dressed man in a dark bespoke suit [action]...'\n"
         "   NEVER start with camera moves or environment descriptions.\n\n"
         + story_instruction + "\n\n"
         "RULES:\n"
-        f"1. {n} DIFFERENT locations — pick from the full location list in the system prompt. No repeats.\n"
+        f"1. {n} DIFFERENT locations from the location list in the system prompt. No repeats.\n"
         "2. Person physically present, face toward camera, waist-up or 3/4 shot in every scene.\n"
-        "3. voiceover_text: 10-12 words MAXIMUM — one sentence, fits in 5 seconds at normal speech pace.\n"
-        f"4. The {n} voiceovers form ONE coherent story arc — not {n} separate thoughts.\n"
-        f"5. Scene 0 voiceover MUST be a hook question ('Have you ever wondered...', 'Why do...', 'What if...').\n"
-        "6. Voiceover NEVER mentions the location, what the persona is doing, or any national institution.\n"
-        f"7. Return EXACTLY {n} scene objects in the JSON array — no more, no less.\n\n"
-        "Return the STORY line, then ONLY the JSON array. No other text.\n\n"
+        "3. voiceover_text: 10-13 words MAXIMUM per scene, simple Level 3-4 English.\n"
+        "4. Scene 0 MUST be a hook question ('Have you ever wondered...', 'Why do...').\n"
+        "5. The middle scene(s) give ONE practical action the viewer can take.\n"
+        "6. The last scene gives the result or the truth that closes the lesson.\n"
+        "7. NEVER use I, my, me, we, our or us. NEVER describe what the persona did or built. Speak TO the viewer.\n"
+        "8. NEVER mention the location, what the persona is doing, or any national institution.\n"
+        f"9. Return EXACTLY {n} scene objects in the JSON array. No more, no less.\n\n"
+        "Return the LESSON line, then ONLY the JSON array. No other text.\n\n"
         "SKILL SHEET:\n" + skill_sheet
     )
 
     client = Groq(api_key=GROQ_KEY)
-    last_exc = None
-    response  = None
-    for model_name in GROQ_MODELS:
-        try:
-            response = client.chat.completions.create(
-                model=model_name,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user",   "content": user_msg},
-                ],
-                temperature=0.85,
-                max_tokens=4000,
-            )
-            print(f"[lifestyle_script_writer] Used model: {model_name}", flush=True)
-            break
-        except Exception as exc:
-            print(f"[lifestyle_script_writer] Model {model_name} failed: {exc}", flush=True)
-            last_exc = exc
-            continue
-    if response is None:
+
+    def _call_llm(messages):
+        last_exc = None
+        for model_name in GROQ_MODELS:
+            try:
+                resp = client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    temperature=0.85,
+                    max_tokens=4000,
+                )
+                print(f"[lifestyle_script_writer] Used model: {model_name}", flush=True)
+                return resp.choices[0].message.content.strip()
+            except Exception as exc:
+                print(f"[lifestyle_script_writer] Model {model_name} failed: {exc}", flush=True)
+                last_exc = exc
         raise RuntimeError(f"All Groq models failed. Last error: {last_exc}")
 
-    raw = response.choices[0].message.content.strip()
+    def _parse(raw_text: str) -> List[Dict[str, Any]]:
+        r = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
+        r = re.sub(r"^```[a-zA-Z]*\n?", "", r)
+        r = re.sub(r"\n?```$", "", r)
+        r = re.sub(r"^(STORY|LESSON):.*\n?", "", r, flags=re.MULTILINE).strip()
+        return [x for x in json.loads(r) if isinstance(x, dict)]
 
-    # Strip reasoning tokens and markdown fences
-    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-    raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
-    raw = re.sub(r"\n?```$", "", raw)
-    # Strip the STORY: line the model is asked to prepend
-    raw = re.sub(r"^STORY:.*\n?", "", raw, flags=re.MULTILINE).strip()
-    raw = raw.strip()
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user",   "content": user_msg},
+    ]
+    raw = _call_llm(messages)
+    scenes = _parse(raw)
 
-    scenes: List[Dict[str, Any]] = json.loads(raw)
-    scenes = [s for s in scenes if isinstance(s, dict)]
+    # Enforce: no first-person / personal-story voiceovers. Retry once with a correction.
+    bad = _first_person_violations(scenes)
+    if bad:
+        print(f"[lifestyle_script_writer] First-person voiceover in scenes {bad} — retrying once", flush=True)
+        messages += [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": (
+                f"Scenes {bad} use I / my / me / we / our / us, or describe what the persona did. "
+                "Rewrite the full JSON array. Every voiceover_text must speak TO the viewer "
+                "(you / your / plain statements). No personal story. Keep the hook question, "
+                "the one practical action, and the close. Return ONLY the JSON array."
+            )},
+        ]
+        try:
+            scenes = _parse(_call_llm(messages))
+        except Exception as exc:
+            print(f"[lifestyle_script_writer] Retry failed ({exc}) — keeping first draft", flush=True)
+            scenes = _parse(raw)
 
     # Persona anchors — injected if model forgets to include the person
     PERSONA_ANCHORS = [
