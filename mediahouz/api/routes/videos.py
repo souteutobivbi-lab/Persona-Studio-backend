@@ -437,38 +437,70 @@ def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
     return url
 
 
+def _extract_video_url(result) -> str:
+    """Pull a video URL out of the different result shapes fal lipsync models return."""
+    if not isinstance(result, dict):
+        return ""
+    video = result.get("video")
+    if isinstance(video, dict) and video.get("url"):
+        return video["url"]
+    if isinstance(video, str) and video:
+        return video
+    return result.get("video_url") or result.get("url") or ""
+
+
 def _generate_lipsync_on_video(video_url: str, audio_url: str) -> str:
-    """SyncLabs lip sync — handles off-angle faces and head movement far better than LatentSync."""
+    """
+    Lip sync a video clip to new audio. Tries, in order:
+      1. VEED Lipsync 2.0  (veed/lipsync/v2, ~$0.07/s) — primary
+      2. SyncLabs          (fal-ai/sync-lipsync, bounce mode) — fallback
+      3. LatentSync        (fal-ai/latentsync, front-facing only, cheapest) — last resort
+    Each attempt is logged so Railway logs show which model produced the result.
+    """
     import fal_client
-    # Try SyncLabs first (handles partial angles, head turns, motion)
+
+    # 1. VEED Lipsync 2.0 — only takes video_url + audio_url
+    try:
+        result = fal_client.subscribe(
+            "veed/lipsync/v2",
+            arguments={"video_url": video_url, "audio_url": audio_url},
+        )
+        url = _extract_video_url(result)
+        if url:
+            print("[lipsync] VEED Lipsync 2.0 OK", flush=True)
+            return url
+        print(f"[lipsync] VEED Lipsync 2.0 returned no video: {result}", flush=True)
+    except Exception as veed_exc:
+        print(f"[lipsync] VEED Lipsync 2.0 failed: {veed_exc}", flush=True)
+
+    # 2. SyncLabs
     try:
         result = fal_client.subscribe(
             "fal-ai/sync-lipsync",
             arguments={
                 "video_url": video_url,
                 "audio_url": audio_url,
-                "model":     "sync-1.9.0-beta",  # latest SyncLabs model
-                "sync_mode": "bounce",             # re-times audio to match video length
+                "model":     "sync-1.9.0-beta",
+                "sync_mode": "bounce",
             },
         )
-        url = (result.get("video") or {}).get("url") if isinstance(result.get("video"), dict) else result.get("video_url") or result.get("url")
+        url = _extract_video_url(result)
         if url:
+            print("[lipsync] SyncLabs OK", flush=True)
             return url
+        print(f"[lipsync] SyncLabs returned no video: {result}", flush=True)
     except Exception as sync_exc:
-        pass  # fall through to LatentSync
+        print(f"[lipsync] SyncLabs failed: {sync_exc}", flush=True)
 
-    # Fallback: LatentSync (front-facing only)
+    # 3. LatentSync
     result = fal_client.subscribe(
         "fal-ai/latentsync",
-        arguments={
-            "video_url": video_url,
-            "audio_url": audio_url,
-        },
+        arguments={"video_url": video_url, "audio_url": audio_url},
     )
-    video = result.get("video") or {}
-    url = video.get("url") if isinstance(video, dict) else str(video)
+    url = _extract_video_url(result)
     if not url:
-        raise RuntimeError(f"Both SyncLabs and LatentSync failed. Last result: {result}")
+        raise RuntimeError(f"VEED, SyncLabs and LatentSync all failed. Last result: {result}")
+    print("[lipsync] LatentSync OK (fallback)", flush=True)
     return url
 
 
