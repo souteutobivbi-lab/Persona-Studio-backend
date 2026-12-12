@@ -352,6 +352,199 @@ def write_lifestyle_script(
     return scenes
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+#  VLOG MODE — the host does a real activity (cooking, shopping...) and a
+#  voiceover narrates over silent footage. No lip sync, so the host may look
+#  at the task, move, or turn away. Nothing here is tied to the wealth niche.
+# ══════════════════════════════════════════════════════════════════════════════
+
+_VLOG_KEYWORDS = (
+    "vlog", "kitchen", "cooking", "cook ", "stove", "recipe", "shopping", "boutique",
+    "grocery", "supermarket", "morning routine", "day in the life", "get ready with me",
+    "unboxing", "haul", "farmers market", "street market", "baking",
+)
+
+# Sent to Kling as negative_prompt for vlog clips (other models ignore it)
+VLOG_NEGATIVE = (
+    "slow motion, speed ramp, face morphing, changing face, different person, distorted hands, "
+    "extra fingers, extra arms, warped utensils, floating objects, plastic skin, talking, lip movement, "
+    "text, subtitles, watermark, logo, readable brand names, flicker, jitter, sudden camera cut, "
+    "cartoon, CGI look, blurry face"
+)
+
+
+def is_vlog_request(situation: str = "", mode: str = "") -> bool:
+    """True when the user asked for a vlog (explicit mode, or the brief reads like one)."""
+    if (mode or "").lower() == "vlog":
+        return True
+    text = (situation or "").lower()
+    return bool(text) and any(k in text for k in _VLOG_KEYWORDS)
+
+
+def vlog_brief_from(situation: str = "", skill_text: str = "", mode: str = "") -> str:
+    """
+    Return the vlog brief to write from, or "" if this is not a vlog request.
+    The brief can be typed in the situation field OR pasted into the skill-sheet text box
+    (a SHORT text there is a brief; a long one is a real persona skill sheet and is left alone).
+    """
+    sit = (situation or "").strip()
+    st = (skill_text or "").strip()
+    short = st if 0 < len(st) <= 1500 else ""
+    if (mode or "").lower() == "vlog":
+        return (sit + "\n" + (short or st[:1200])).strip()
+    if is_vlog_request(sit):
+        return (sit + ("\n" + short if short else "")).strip()
+    if short and is_vlog_request(short):
+        return short
+    return ""
+
+
+def _subject_word(character_description: str) -> str:
+    """'woman' / 'man' / 'person', taken from the persona's own description."""
+    d = (character_description or "").lower()
+    fem = re.search(r"\b(woman|female|girl|lady|she|her)\b", d)
+    mal = re.search(r"\b(man|male|boy|guy|he|his)\b", d)
+    if fem and not mal:
+        return "woman"
+    if mal and not fem:
+        return "man"
+    return "person"
+
+
+VLOG_SYSTEM_PROMPT = """You write short vlog scripts for a lifestyle influencer.
+A vlog scene is the host doing ONE real, ordinary thing (cooking a dish, shopping, getting ready)
+while a voiceover narrates over silent footage. The scenes are consecutive moments of the SAME activity,
+in order, each about 5 seconds long.
+
+The user's brief may be written like a video-generation prompt. Take the ACTIVITY and the SETTING from it
+and follow them. Ignore technical instructions in it (duration, aspect ratio, camera specs, negative prompts).
+
+OUTPUT: ONLY a valid JSON array. No markdown, no commentary, no <think> blocks.
+Each scene object has EXACTLY these keys:
+  "index"          : integer from 0
+  "visual_prompt"  : string, max 110 words
+  "voiceover_text" : string, 10-13 words
+  "duration"       : 5
+  "camera_move"    : one of "slow push-in", "slow pull-back", "tracking shot", "gentle pan", "handheld"
+  "mood"           : one of "serene", "intimate", "dramatic", "powerful", "epic"
+  "scene_location" : short place name, e.g. "Home kitchen"
+
+visual_prompt rules:
+- Start with the subject word you are given, e.g. "The woman ..." or "The man ...". Never use a different
+  gender or an invented description. Do NOT describe face, hair, skin or clothes: the persona image supplies them.
+- ONE clear physical action per scene, at normal real-time speed (stirring, adding seasoning, lifting an item,
+  tasting, walking slowly between shelves). Each scene is the NEXT step of the same activity.
+- Real visible detail from the setting: ingredients, tools, shelves, steam, textures.
+- The host looks at the task, not the camera, and does not speak: mouth relaxed or closed.
+- Say the camera angle and the light (for example: "chest-height handheld medium shot, three-quarter angle,
+  warm window light on the left").
+- No readable text, signs, logos or brand names anywhere in frame.
+
+voiceover_text rules:
+- 10-13 words. Level 3-4 English: short sentences, everyday words.
+- The influencer's own warm, relaxed voice. First person is natural here ("I", "my").
+- Scene 0 hooks the viewer in one line. Middle scenes narrate the step or give one quick tip.
+  The last scene lands the payoff or a simple sign-off.
+- Never mention "scene", "video", "camera" or the AI. No brand names. No national institutions.
+"""
+
+
+def write_vlog_script(
+    situation: str,
+    num_scenes: int = 4,
+    character_description: str = "",
+    voice_tone: str = "",
+) -> List[Dict[str, Any]]:
+    """Vlog script from the user's own brief. Fails loudly instead of returning generic scenes."""
+    n = max(2, min(int(num_scenes), 6))
+    subject = _subject_word(character_description)
+    brief = (situation or "").strip()[:1800]
+    if not brief:
+        raise ValueError("A vlog needs a brief: say what the host is doing (e.g. cooking jollof rice).")
+
+    user_msg = (
+        f"Write a {n}-scene vlog script. Return exactly {n} scene objects (index 0 to {n - 1}).\n"
+        f"Subject word to use in every visual_prompt: \"The {subject}\".\n"
+        + (f"Host voice and tone: {voice_tone}\n" if voice_tone else "")
+        + "\nBRIEF FROM THE USER:\n" + brief + "\n\nReturn ONLY the JSON array."
+    )
+    messages = [{"role": "system", "content": VLOG_SYSTEM_PROMPT},
+                {"role": "user", "content": user_msg}]
+
+    client = Groq(api_key=GROQ_KEY)
+
+    def _call(msgs):
+        last = None
+        for model_name in GROQ_MODELS:
+            try:
+                r = client.chat.completions.create(model=model_name, messages=msgs,
+                                                   temperature=0.8, max_tokens=3000)
+                print(f"[vlog_script_writer] Used model: {model_name}", flush=True)
+                return r.choices[0].message.content.strip()
+            except Exception as exc:
+                print(f"[vlog_script_writer] Model {model_name} failed: {exc}", flush=True)
+                last = exc
+        raise RuntimeError(f"All Groq models failed. Last error: {last}")
+
+    def _parse(raw_text: str) -> List[Dict[str, Any]]:
+        r = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
+        r = re.sub(r"^```[a-zA-Z]*\n?", "", r)
+        r = re.sub(r"\n?```$", "", r)
+        a, b = r.find("["), r.rfind("]")
+        if a != -1 and b > a:
+            r = r[a:b + 1]
+        return [x for x in json.loads(r) if isinstance(x, dict)]
+
+    def _problems(sc: List[Dict[str, Any]]) -> List[int]:
+        bad = []
+        for i, x in enumerate(sc):
+            words = len(str(x.get("voiceover_text", "")).split())
+            if words < 5 or words > 16 or not str(x.get("visual_prompt", "")).strip():
+                bad.append(i)
+        if len(sc) != n:
+            bad = list(range(len(sc)))
+        return bad
+
+    raw = _call(messages)
+    scenes = _parse(raw)
+    bad = _problems(scenes)
+    if bad:
+        print(f"[vlog_script_writer] Scenes {bad} off-spec - retrying once", flush=True)
+        messages += [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": (
+                f"Fix this. Return exactly {n} scenes. Each voiceover_text must be 10-13 words and each "
+                "visual_prompt non-empty and starting with the subject word. Return ONLY the JSON array.")},
+        ]
+        try:
+            scenes = _parse(_call(messages))
+        except Exception as exc:
+            print(f"[vlog_script_writer] Retry failed ({exc}) - keeping first draft", flush=True)
+
+    scenes = scenes[:n]
+    if not scenes:
+        raise RuntimeError("The script writer returned no scenes. Try again.")
+    while len(scenes) < n:   # model under-delivered: repeat the last step rather than inventing a different story
+        last = dict(scenes[-1])
+        last["voiceover_text"] = ""
+        scenes.append(last)
+
+    for i, sc in enumerate(scenes):
+        sc["index"] = i
+        sc["duration"] = 5
+        sc["vlog"] = True
+        sc.setdefault("camera_move", "handheld")
+        sc.setdefault("mood", "serene")
+        sc.setdefault("scene_location", "Vlog location")
+        sc.setdefault("voiceover_text", "")
+        vp = str(sc.get("visual_prompt", ""))
+        if vp and subject not in vp.lower()[:120] and not any(w in vp.lower()[:120] for w in ("host", "person", "man", "woman")):
+            sc["visual_prompt"] = f"The {subject} is the subject of this shot. {vp}"
+        sc["narration"] = sc["voiceover_text"]
+        sc["visual_description"] = sc["visual_prompt"]
+    return scenes
+
+
 if __name__ == "__main__":
     import sys
     sheet     = sys.argv[1] if len(sys.argv) > 1 else "skill_sheets/luxury_elite_persona.txt"

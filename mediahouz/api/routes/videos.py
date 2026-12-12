@@ -473,7 +473,15 @@ def _faceswap_video(motion_video_url: str, face_image_url: str) -> str:
     return url
 
 
-FABRIC_RESOLUTION = os.getenv("FABRIC_RESOLUTION", "480p")   # "480p" ($0.08/s, default) or "720p" ($0.15/s)
+FABRIC_RESOLUTION = os.getenv("FABRIC_RESOLUTION", "480p")
+
+# Kling negative prompt for vlog clips (keeps motion at normal speed and the mouth closed)
+VLOG_NEGATIVE = (
+    "slow motion, speed ramp, face morphing, changing face, different person, distorted hands, "
+    "extra fingers, extra arms, warped utensils, floating objects, plastic skin, talking, lip movement, "
+    "text, subtitles, watermark, logo, readable brand names, flicker, jitter, sudden camera cut, "
+    "cartoon, CGI look, blurry face"
+)   # "480p" ($0.08/s, default) or "720p" ($0.15/s)
 
 
 def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "") -> str:
@@ -881,11 +889,15 @@ def _run_generation(
         # ── Lifestyle flag: scenes from lifestyle_script_writer carry scene_location ─
         # Each scene: its own Flux LoRA image + its own voiceover -> VEED Fabric talking clip
         is_lifestyle = any("scene_location" in s for s in scenes)
+        # Vlog scenes: silent footage + voiceover on top. No lip sync, no Fabric, host may move or look away.
+        is_vlog = any(bool(s.get("vlog")) for s in scenes)
 
         # NOTE: every scene gets its OWN Flux LoRA image below (trigger word + LoRA weights).
         # Nothing is inherited from scene 1. The old unused 'canonical face' image was removed.
 
-        if is_lifestyle:
+        if is_vlog:
+            _log(video_id, f"Vlog pipeline: {len(scenes)} scenes | per-scene Flux LoRA -> {model} image-to-video + voiceover (no lip sync)")
+        elif is_lifestyle:
             # Lifestyle pipeline: Wan LoRA I2V (face locked natively via LoRA weights) →
             # LatentSync for lip sync. PixVerse swap no longer needed.
             _log(video_id, f"Lifestyle pipeline: {len(scenes)} scenes | per-scene Flux LoRA -> VEED Fabric ({FABRIC_RESOLUTION})")
@@ -923,10 +935,10 @@ def _run_generation(
                 "facing the camera almost straight on with only a slight three-quarter angle, "
                 "head upright and level, eyes toward the lens, face large and sharp, "
                 "mouth relaxed and slightly open as if mid-sentence, "
-            ) if is_lifestyle else ""
+            ) if (is_lifestyle and not is_vlog) else ""
             bg_activity  = (
                 "busy luxury setting, well-dressed people softly out of focus far behind the person, "
-            ) if is_lifestyle else ""
+            ) if (is_lifestyle and not is_vlog) else ""
             # trigger_prefix MUST come first — activates the LoRA trained face
             full_prompt  = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {style_sfx}"
             # Lifestyle faces need a stronger LoRA pull than the default 0.85
@@ -969,7 +981,7 @@ def _run_generation(
                 # Fabric animates the LoRA image itself, so the face IS the LoRA face, and the mouth
                 # is generated from the audio. The clip is exactly as long as the voiceover.
                 scene_done = False
-                if scene_img_url and has_audio:
+                if scene_img_url and has_audio and not is_vlog:
                     try:
                         audio_public_url = _upload_audio_to_r2(audio_path, video_id)
                         if not audio_public_url:
@@ -986,7 +998,8 @@ def _run_generation(
                 if not scene_done:
                     # Fallback: animate with the selected video model, lay the audio over it (no lip sync)
                     if scene_img_url:
-                        clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model)
+                        clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model,
+                                                      negative_prompt=(VLOG_NEGATIVE if is_vlog else ""))
                     else:
                         clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
                     _download_url(clip_url, raw_video)
@@ -1153,20 +1166,57 @@ def start_generation(
     elif body.skill_sheet:
         PIPELINE_ROOT = Path(os.getenv("PIPELINE_ROOT", Path(__file__).parents[3]))
         SKILL_DIR     = Path(os.getenv("SKILL_DIR", PIPELINE_ROOT))
-        sheet_path    = SKILL_DIR / body.skill_sheet
-        if not sheet_path.exists():
-            raise HTTPException(400, f"Skill sheet not found: {body.skill_sheet}")
+        raw_sheet     = body.skill_sheet.strip()
+        # The skill-sheet box may hold a FILE NAME (uploaded sheet) or the TEXT itself (typed/pasted).
+        looks_like_name = ("\n" not in raw_sheet) and raw_sheet.lower().endswith((".txt", ".md")) and len(raw_sheet) < 200
+        skill_text_in = ""
+        if looks_like_name:
+            sheet_path = SKILL_DIR / raw_sheet
+            if not sheet_path.exists():
+                raise HTTPException(400, f"Skill sheet not found: {body.skill_sheet}")
+            skill_text_in = ""   # a file: not a brief
+        else:
+            import tempfile as _tf
+            with _tf.NamedTemporaryFile(mode="w", suffix=".txt", delete=False, encoding="utf-8") as _tfh:
+                _tfh.write(raw_sheet)
+                sheet_path = Path(_tfh.name)
+            skill_text_in = raw_sheet
         if str(PIPELINE_ROOT) not in sys.path:
             sys.path.insert(0, str(PIPELINE_ROOT))
             sys.path.insert(0, str(PIPELINE_ROOT / "cinematic"))
-        sk_mode = (
-            "comedy"    if "comedy"    in body.skill_sheet else
-            "lifestyle" if "lifestyle" in body.skill_sheet or "elite" in body.skill_sheet else
-            "cinematic"
-        )
-        # sk_mode logged later via _log inside _run_generation
-        print(f"[videos] skill_sheet={body.skill_sheet!r} → sk_mode={sk_mode!r}", flush=True)
-        if sk_mode == "comedy":
+        if looks_like_name:
+            sk_mode = (
+                "comedy"    if "comedy"    in body.skill_sheet else
+                "lifestyle" if "lifestyle" in body.skill_sheet or "elite" in body.skill_sheet else
+                "cinematic"
+            )
+        else:   # pasted text: decide from its content, same keywords as the /scripts route
+            _head = raw_sheet[:2000].lower()
+            sk_mode = "lifestyle" if any(kw in _head for kw in (
+                "private jet", "private aviation", "superyacht", "yacht", "f1", "formula 1",
+                "paddock", "helicopter", "michelin", "penthouse", "luxury estate",
+                "lifestyle", "elite", "extravagance")) else "cinematic"
+        print(f"[videos] skill_sheet={'<text %d chars>' % len(raw_sheet) if not looks_like_name else body.skill_sheet!r} → sk_mode={sk_mode!r}", flush=True)
+        try:
+            from pipeline.lifestyle_script_writer import vlog_brief_from, write_vlog_script
+        except ImportError:
+            from mediahouz.pipeline.lifestyle_script_writer import vlog_brief_from, write_vlog_script
+        _vlog_brief = "" if sk_mode == "comedy" else vlog_brief_from(body.situation or "", skill_text_in)
+        if _vlog_brief:
+            _vp = session.get(Persona, body.persona_id) if body.persona_id else None
+            if _vp and _vp.user_id != user.id:
+                _vp = None
+            print("[videos] Vlog brief detected -> write_vlog_script", flush=True)
+            try:
+                scenes = write_vlog_script(
+                    _vlog_brief,
+                    num_scenes=max(2, min(int(body.num_scenes or 4), 6)),
+                    character_description=(body.character_description or (_vp.character_description if _vp else "")),
+                    voice_tone=(_vp.voice_tone if _vp else ""),
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        elif sk_mode == "comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(sheet_path, situation=body.situation or "")
         elif sk_mode == "lifestyle":

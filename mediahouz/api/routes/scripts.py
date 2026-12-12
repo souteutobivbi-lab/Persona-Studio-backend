@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from ..db import Script, get_session
+from ..db import Script, Persona, get_session
 from ..auth import User, get_current_user
 
 router = APIRouter(prefix="/api/scripts", tags=["scripts"])
@@ -32,6 +32,15 @@ class ScriptCreate(BaseModel):
     location:     str = ""
     situation:    str = ""
     persona_id:   Optional[int] = None
+
+
+def _vlog_brief_for(body, skill_text: str) -> str:
+    """The vlog brief (typed situation and/or short text in the skill-sheet box), or '' if not a vlog."""
+    try:
+        from pipeline.lifestyle_script_writer import vlog_brief_from
+    except ImportError:
+        from mediahouz.pipeline.lifestyle_script_writer import vlog_brief_from
+    return vlog_brief_from(body.situation or body.location or "", skill_text, body.mode)
 
 
 class ScriptUpdate(BaseModel):
@@ -79,6 +88,26 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
         elif body.mode == "narrative_comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(tmp_path, situation=body.situation)
+        elif _vlog_brief_for(body, skill_text):
+            # Vlog: the host does a real activity, a voiceover narrates over the footage (no lip sync)
+            try:
+                from pipeline.lifestyle_script_writer import write_vlog_script
+            except ImportError:
+                from mediahouz.pipeline.lifestyle_script_writer import write_vlog_script
+            persona = session.get(Persona, body.persona_id) if body.persona_id else None
+            if persona and persona.user_id != user.id:
+                persona = None
+            print("[scripts] Vlog brief detected -> write_vlog_script", flush=True)
+            num_scenes = max(2, min(int(body.scenes_count or 4), 6))
+            try:
+                scenes = write_vlog_script(
+                    _vlog_brief_for(body, skill_text),
+                    num_scenes=num_scenes,
+                    character_description=(persona.character_description if persona else ""),
+                    voice_tone=(persona.voice_tone if persona else ""),
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
         else:
             # Detect lifestyle persona skill sheets by content keywords
             is_lifestyle = any(kw in skill_text[:2000].lower() for kw in [
