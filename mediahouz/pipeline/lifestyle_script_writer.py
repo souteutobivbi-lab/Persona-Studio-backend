@@ -381,21 +381,30 @@ def is_vlog_request(situation: str = "", mode: str = "") -> bool:
     return bool(text) and any(k in text for k in _VLOG_KEYWORDS)
 
 
+_SHEET_LINE_RE = re.compile(r"^\s*(#{1,4}\s|[-*\u2022]\s|\d+[.)]\s|[A-Z][A-Z &/]{3,}:?\s*$)", re.MULTILINE)
+
+
+def _looks_like_skill_sheet(text: str) -> bool:
+    """A persona skill sheet is long and structured (headings, bullets). A brief is a few paragraphs of prose."""
+    t = (text or "").strip()
+    return len(t) > 4000 or len(_SHEET_LINE_RE.findall(t)) >= 10
+
+
 def vlog_brief_from(situation: str = "", skill_text: str = "", mode: str = "") -> str:
     """
     Return the vlog brief to write from, or "" if this is not a vlog request.
-    The brief can be typed in the situation field OR pasted into the skill-sheet text box
-    (a SHORT text there is a brief; a long one is a real persona skill sheet and is left alone).
+    The brief can be typed in the situation field OR pasted into the skill-sheet text box.
+    A real persona skill sheet (long / structured) is left alone and never treated as a brief.
     """
     sit = (situation or "").strip()
     st = (skill_text or "").strip()
-    short = st if 0 < len(st) <= 1500 else ""
+    brief_like = st if (st and not _looks_like_skill_sheet(st)) else ""
     if (mode or "").lower() == "vlog":
-        return (sit + "\n" + (short or st[:1200])).strip()
+        return (sit + "\n" + (brief_like or st[:1200])).strip()
     if is_vlog_request(sit):
-        return (sit + ("\n" + short if short else "")).strip()
-    if short and is_vlog_request(short):
-        return short
+        return (sit + ("\n" + brief_like if brief_like else "")).strip()
+    if brief_like and is_vlog_request(brief_like):
+        return brief_like
     return ""
 
 

@@ -69,6 +69,12 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
         tf.write(skill_text)
         tmp_path = Path(tf.name)
 
+    vlog_brief = "" if body.mode in ("talking_head", "narrative_comedy") else _vlog_brief_for(body, skill_text)
+    print(f"[scripts] mode={body.mode!r} situation={len(body.situation or '')} chars "
+          f"skill_text={len(skill_text)} chars -> writer="
+          f"{'vlog' if vlog_brief else ('talking_head' if body.mode == 'talking_head' else 'comedy' if body.mode == 'narrative_comedy' else 'lifestyle/property')}",
+          flush=True)
+
     try:
         if body.mode == "talking_head":
             from persona_script_writer import write_persona_scripts
@@ -88,7 +94,7 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
         elif body.mode == "narrative_comedy":
             from comedy_script_writer import write_comedy_script
             scenes = write_comedy_script(tmp_path, situation=body.situation)
-        elif _vlog_brief_for(body, skill_text):
+        elif vlog_brief:
             # Vlog: the host does a real activity, a voiceover narrates over the footage (no lip sync)
             try:
                 from pipeline.lifestyle_script_writer import write_vlog_script
@@ -101,7 +107,7 @@ def generate_script(body: ScriptCreate, user: User = Depends(get_current_user), 
             num_scenes = max(2, min(int(body.scenes_count or 4), 6))
             try:
                 scenes = write_vlog_script(
-                    _vlog_brief_for(body, skill_text),
+                    vlog_brief,
                     num_scenes=num_scenes,
                     character_description=(persona.character_description if persona else ""),
                     voice_tone=(persona.voice_tone if persona else ""),
