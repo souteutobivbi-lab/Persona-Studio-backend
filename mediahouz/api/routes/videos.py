@@ -801,19 +801,33 @@ def _video_size(path: Path):
 
 
 def _silence_midpoints(audio_path: Path) -> list:
-    """Times (seconds) in the middle of pauses in the speech - safe places to cut."""
+    """Times (seconds) in the middle of pauses in the speech - safe places to cut.
+
+    Pauses in real voiceovers are often not deep silence, so a fixed threshold finds almost nothing.
+    Start strict and loosen step by step until there are enough pauses to cut on (about one per 8 seconds).
+    """
     import re as _re
     import subprocess
-    try:
-        r = subprocess.run(
-            ["ffmpeg", "-i", str(audio_path), "-af", "silencedetect=noise=-35dB:d=0.25", "-f", "null", "-"],
-            capture_output=True, text=True, timeout=120,
-        )
-    except Exception:
-        return []
-    starts = [float(x) for x in _re.findall(r"silence_start: (-?[0-9.]+)", r.stderr)]
-    ends = [float(x) for x in _re.findall(r"silence_end: (-?[0-9.]+)", r.stderr)]
-    return [(a + b) / 2 for a, b in zip(starts, ends) if (a + b) / 2 > 0]
+    total = _audio_duration(audio_path)
+    want = max(2, int(total / 8))
+    best = []
+    for noise_db in (-35, -30, -26, -23, -20):
+        try:
+            r = subprocess.run(
+                ["ffmpeg", "-i", str(audio_path), "-af", f"silencedetect=noise={noise_db}dB:d=0.15",
+                 "-f", "null", "-"],
+                capture_output=True, text=True, timeout=120,
+            )
+        except Exception:
+            return best
+        starts = [float(x) for x in _re.findall(r"silence_start: (-?[0-9.]+)", r.stderr)]
+        ends = [float(x) for x in _re.findall(r"silence_end: (-?[0-9.]+)", r.stderr)]
+        cuts = [(a + b) / 2 for a, b in zip(starts, ends) if (a + b) / 2 > 0.5]
+        if len(cuts) > len(best):
+            best = cuts
+        if len(cuts) >= want:
+            break
+    return best
 
 
 def _plan_chunks(total: float, cuts: list, target: float, min_len: float = 4.0) -> list:
