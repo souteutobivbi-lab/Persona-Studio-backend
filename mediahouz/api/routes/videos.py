@@ -351,8 +351,10 @@ def _ledger_summary(video_id: int, note: str = ""):
     fabric_rate = 0.08 if FABRIC_RESOLUTION == "480p" else 0.15
     parts = [f"{k}={round(v, 1) if isinstance(v, float) else v}" for k, v in sorted(d.items())]
     fab_cost = d.get("fabric_seconds", 0) * fabric_rate
+    kling_cost = d.get("kling_avatar_seconds", 0) * KLING_AVATAR_RATE
+    extra = f" | Kling Avatar est. ${kling_cost:.2f}" if d.get("kling_avatar_seconds") else ""
     _log(video_id, f"PAID CALL SUMMARY{(' (' + note + ')') if note else ''}: "
-                   f"{', '.join(parts) or 'none'} | Fabric est. ${fab_cost:.2f} at {FABRIC_RESOLUTION}")
+                   f"{', '.join(parts) or 'none'} | Fabric est. ${fab_cost:.2f} at {FABRIC_RESOLUTION}{extra}")
 
 
 def _log(video_id: int, msg: str):
@@ -502,6 +504,31 @@ def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "
     url = _extract_video_url(result)
     if not url:
         raise RuntimeError(f"Fabric returned no video. Result: {result}")
+    return url
+
+
+# Talking-head engines. "premium" = VEED Fabric, "standard" = Kling AI Avatar (about 30% cheaper at 480p Fabric).
+# TALKING_HEAD_QUALITY sets the default when a request does not choose; KLING_AVATAR_ENDPOINT can point at the
+# Pro tier ("fal-ai/kling-video/ai-avatar/v2/pro") if you want the higher-detail Kling model.
+TALKING_HEAD_QUALITY = os.getenv("TALKING_HEAD_QUALITY", "premium").strip().lower()
+KLING_AVATAR_ENDPOINT = os.getenv("KLING_AVATAR_ENDPOINT", "fal-ai/kling-video/ai-avatar/v2/standard")
+KLING_AVATAR_RATE = 0.115 if "/pro" in KLING_AVATAR_ENDPOINT else 0.0562   # $ per second on fal
+
+
+def _talking_engine(quality: str = "") -> str:
+    """'fabric' or 'kling' from the per-video choice, falling back to the TALKING_HEAD_QUALITY default."""
+    q = (quality or TALKING_HEAD_QUALITY or "premium").strip().lower()
+    return "kling" if q in ("standard", "kling", "cheap", "economy") else "fabric"
+
+
+def _generate_kling_avatar(image_url: str, audio_url: str) -> str:
+    """Kling AI Avatar: still image + speech audio -> talking video as long as the audio. Returns the video URL."""
+    import fal_client
+    _ledger_add("kling_avatar_calls")
+    result = fal_client.subscribe(KLING_AVATAR_ENDPOINT, arguments={"image_url": image_url, "audio_url": audio_url})
+    url = _extract_video_url(result)
+    if not url:
+        raise RuntimeError(f"Kling Avatar returned no video. Result: {result}")
     return url
 
 
@@ -767,11 +794,15 @@ def _plan_chunks(total: float, cuts: list, target: float, min_len: float = 4.0) 
     return pieces
 
 
-def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: Path, video_id: int):
-    """Fabric talking head built from several short pieces, each from the same portrait. Returns the joined mp4."""
+def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: Path, video_id: int, engine: str = "fabric"):
+    """Talking head (Fabric or Kling Avatar) built from several short pieces, each from the same portrait.
+    Returns the joined mp4."""
     import subprocess
     from concurrent.futures import ThreadPoolExecutor
 
+    use_kling = engine == "kling"
+    gen = _generate_kling_avatar if use_kling else _generate_fabric_talking
+    label = "Kling Avatar" if use_kling else "Fabric"
     total = _audio_duration(full_audio_path)
     if total <= 0:
         raise RuntimeError("could not read voiceover duration")
@@ -779,7 +810,7 @@ def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: P
         pieces = [(0.0, total)]
     else:
         pieces = _plan_chunks(total, _silence_midpoints(full_audio_path), max(6.0, TALKING_HEAD_CHUNK_SECONDS))
-    _log(video_id, f"Fabric chunked: voiceover {total:.1f}s -> {len(pieces)} piece(s): "
+    _log(video_id, f"{label} chunked: voiceover {total:.1f}s -> {len(pieces)} piece(s): "
                    + ", ".join(f"{b - a:.1f}s" for a, b in pieces) + " (same portrait for every piece)")
 
     jobs = []
@@ -795,22 +826,23 @@ def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: P
             raise RuntimeError("could not upload an audio piece to a public URL")
         jobs.append((i, url))
 
-    _ledger_add("fabric_seconds", total)          # worker threads cannot write to the per-thread ledger
-    _ledger_add("fabric_calls", len(jobs))
+    # worker threads cannot write to the per-thread ledger, so count here
+    _ledger_add("kling_avatar_seconds" if use_kling else "fabric_seconds", total)
+    _ledger_add("kling_avatar_calls" if use_kling else "fabric_calls", len(jobs))
 
     def work(job):
         i, url = job
         last = None
         for attempt in (1, 2):
             try:
-                video_url = _generate_fabric_talking(portrait_url, url)
+                video_url = gen(portrait_url, url)
                 dest = out_dir / f"lip_chunk_{i}.mp4"
                 _download_url(video_url, dest)
                 return i, dest
             except Exception as exc:
                 last = exc
-                _log(video_id, f"Fabric piece {i} attempt {attempt} failed: {exc}")
-        raise RuntimeError(f"Fabric piece {i} failed twice: {last}")
+                _log(video_id, f"{label} piece {i} attempt {attempt} failed: {exc}")
+        raise RuntimeError(f"{label} piece {i} failed twice: {last}")
 
     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
         done = sorted(pool.map(work, jobs))
@@ -842,7 +874,7 @@ def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: P
     joined = out_dir / "lip_joined.mp4"
     subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
                     "-c", "copy", str(joined), "-loglevel", "error"], check=True, timeout=300)
-    _log(video_id, f"Fabric chunked: joined clip {_audio_duration(joined):.1f}s vs voiceover {total:.1f}s")
+    _log(video_id, f"{label} chunked: joined clip {_audio_duration(joined):.1f}s vs voiceover {total:.1f}s")
     return joined
 
 
@@ -871,6 +903,7 @@ def _run_generation(
     character_description: str,   # physical description for prompt prefix
     mode: str = "",               # "talking_head" enables lip sync pipeline
     voiceover_enabled: bool = True,  # cinematic: generate TTS narration per scene
+    lipsync_quality: str = "",       # talking head: "premium" (Fabric) | "standard" (Kling Avatar)
 ):
     from sqlmodel import Session as _Sess
     from ..db import engine
@@ -962,15 +995,18 @@ def _run_generation(
                     import fal_client as _fal
                     clip_url = None
 
-                    # VEED Fabric in short pieces from the SAME portrait (stops the face drifting over a long clip)
+                    # Talking head in short pieces from the SAME portrait (stops the face drifting over a long clip).
+                    # Engine: per-video choice (premium = VEED Fabric, standard = Kling Avatar).
                     clip_url = None
                     fabric_clip_path = None
+                    engine = _talking_engine(lipsync_quality)
+                    _log(video_id, f"Talking head quality={lipsync_quality or '(default ' + TALKING_HEAD_QUALITY + ')'} -> engine={engine}")
                     try:
-                        _log(video_id, f"Trying VEED Fabric ({FABRIC_RESOLUTION}, chunked) for talking head…")
-                        fabric_clip_path = _fabric_talking_chunked(portrait_stable_url, full_audio_path, out_dir, video_id)
-                        _log(video_id, f"Fabric talking head succeeded: {fabric_clip_path}")
+                        _log(video_id, f"Trying {'Kling Avatar' if engine == 'kling' else 'VEED Fabric (' + FABRIC_RESOLUTION + ')'}, chunked, for talking head…")
+                        fabric_clip_path = _fabric_talking_chunked(portrait_stable_url, full_audio_path, out_dir, video_id, engine)
+                        _log(video_id, f"Talking head ({engine}) succeeded: {fabric_clip_path}")
                     except Exception as e:
-                        _log(video_id, f"Fabric talking head failed: {e}")
+                        _log(video_id, f"Talking head ({engine}) failed: {e}")
                         fabric_clip_path = None
 
                     # Fallback: Wav2Lip (image + audio)
@@ -1255,6 +1291,7 @@ class GenerateRequest(BaseModel):
     mode:                 Optional[str]  = None
     voiceover_enabled:    bool           = True   # cinematic: generate TTS narration per scene
     num_scenes:           int            = 4       # lifestyle: how many scenes to generate (2-6)
+    lipsync_quality:      Optional[str]  = None    # talking head: "premium" (VEED Fabric) or "standard" (Kling Avatar, cheaper)
 
 
 @router.post("")
@@ -1448,6 +1485,7 @@ def start_generation(
             lora_style, lora_weights_url, lora_trigger_word, voice_id, character_description,
             body.mode or "",
             body.voiceover_enabled,
+            (body.lipsync_quality or "").strip().lower(),
         ),
         daemon=True,
     )

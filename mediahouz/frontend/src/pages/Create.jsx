@@ -54,7 +54,7 @@ export default function Create() {
   const [step, setStep]       = useState(0)
   const [niche, setNiche]     = useState('')
   const [mode, setMode]       = useState('cinematic')
-  const [model, setModel]     = useState('luma-ray3')
+  const [model, setModel]     = useState('kling-v3')
   const [scenes, setScenes]   = useState(4)
   const [aspectRatio, setAR]  = useState('9:16')
   const [title, setTitle]     = useState('')
@@ -78,6 +78,7 @@ export default function Create() {
   const [audioRef]                          = useState({ current: null })
   const [previewError, setPreviewError]     = useState('')
   const [shotSetup, setShotSetup]           = useState(defaultShots(4))
+  const [lipsyncQuality, setLipsyncQuality] = useState('premium')   // talking head: 'premium' (VEED Fabric) | 'standard' (Kling Avatar)
   const [wardrobe, setWardrobe]             = useState('')
   const [background, setBackground]         = useState('')
   const [wardrobeOffset, setWardrobeOffset] = useState(0)
@@ -206,10 +207,12 @@ export default function Create() {
         voice_audio_url: voiceAudioUrl || undefined,
         mode,
         voiceover_enabled: isTalkingHead ? true : cinematicVoiceover,
+        num_scenes: scenes,          // ← wire scene count through to pipeline
         // Talking-head shot direction
         shot_setup: isTalkingHead ? shotSetup : undefined,
         wardrobe:   isTalkingHead ? (wardrobe || undefined) : undefined,
         background: isTalkingHead ? (background || undefined) : undefined,
+        lipsync_quality: isTalkingHead ? lipsyncQuality : undefined,
       })
       setVideoId(res.video_id)
     } catch (e) {
@@ -835,6 +838,28 @@ export default function Create() {
             </div>
           </div>
 
+          {/* Lip-sync quality: pick per video, depending on how much it matters */}
+          <div className="form-group" style={{ marginTop:4 }}>
+            <label>Lip-sync quality</label>
+            <div style={{ display:'flex', gap:12, flexWrap:'wrap' }}>
+              <button type="button"
+                className={['mode-card', lipsyncQuality === 'premium' && 'active'].filter(Boolean).join(' ')}
+                onClick={() => setLipsyncQuality('premium')}>
+                <div className="mode-label">Premium</div>
+                <div className="mode-desc">VEED Fabric. Best face and lip match. About $4.80 per minute of video.</div>
+              </button>
+              <button type="button"
+                className={['mode-card', lipsyncQuality === 'standard' && 'active'].filter(Boolean).join(' ')}
+                onClick={() => setLipsyncQuality('standard')}>
+                <div className="mode-label">Standard</div>
+                <div className="mode-desc">Kling Avatar. Slightly less polished. About $3.40 per minute, roughly 30% cheaper.</div>
+              </button>
+            </div>
+            <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:6 }}>
+              Lip-sync cost only. The portrait image and the voiceover are billed on top.
+            </div>
+          </div>
+
           {/* Model + aspect ratio */}
           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginTop:4 }}>
             <div className="form-group" style={{ margin:0 }}>
@@ -842,10 +867,15 @@ export default function Create() {
               <select value={model} onChange={e => setModel(e.target.value)}>
                 {models.map(m => (
                   <option key={m.model_id} value={m.model_id}>
-                    {m.name} — ${m.price_per_sec}/sec
+                    {m.name} — ${m.price_per_sec}/sec{m.model_id === 'luma-ray3' ? ' (slow cinematic, low motion)' : m.model_id === 'kling-v3' ? ' ★ best motion' : ''}
                   </option>
                 ))}
               </select>
+              {model === 'luma-ray3' && (
+                <div style={{ fontSize:12, color:'#e67e22', marginTop:4 }}>
+                  ⚠️ Luma produces slow cinematic drift — not natural movement. Use Kling v3 for full-body motion.
+                </div>
+              )}
             </div>
             <div className="form-group" style={{ margin:0 }}>
               <label>Aspect ratio</label>
@@ -921,10 +951,15 @@ export default function Create() {
             <select value={model} onChange={e => setModel(e.target.value)}>
               {models.map(m => (
                 <option key={m.model_id} value={m.model_id}>
-                  {m.name} — {m.tier} — ${m.price_per_sec}/sec{m.has_audio ? ' 🔊' : ''}
+                  {m.name} — {m.tier} — ${m.price_per_sec}/sec{m.has_audio ? ' 🔊' : ''}{m.model_id === 'luma-ray3' ? ' (slow cinematic)' : m.model_id === 'kling-v3' ? ' ★ best motion' : ''}
                 </option>
               ))}
             </select>
+            {model === 'luma-ray3' && (
+              <div style={{ fontSize:12, color:'#e67e22', marginTop:4 }}>
+                ⚠️ Luma produces slow cinematic drift — not natural movement. Use Kling v3 for full-body motion.
+              </div>
+            )}
           </div>
 
           <div className="form-group">
