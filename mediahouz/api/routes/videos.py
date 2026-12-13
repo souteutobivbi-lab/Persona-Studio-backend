@@ -785,7 +785,8 @@ def _run_generation(
             portrait_stable_url = None
             if lora_weights_url:
                 try:
-                    fal_portrait_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio)
+                    # Scale 1.0 (not the default 0.85): the face must match the trained persona
+                    fal_portrait_url = _generate_scene_image_lora(lora_weights_url, portrait_prompt, aspect_ratio, 1.0)
                     _log(video_id, f"Portrait generated: {fal_portrait_url}")
                     # Download then re-upload to R2 for a permanent URL
                     portrait_local = out_dir / "portrait.jpg"
@@ -808,6 +809,12 @@ def _run_generation(
             full_audio_path = out_dir / "full_voiceover.mp3"
             has_audio = bool(full_script) and _generate_voiceover(full_script, voice_id, full_audio_path)
             _log(video_id, f"Audio generated: {has_audio}, voice_id: {voice_id}")
+            if has_audio:
+                try:
+                    _log(video_id, f"Voiceover: {len(full_script.split())} words, "
+                                   f"{_audio_duration(full_audio_path):.1f}s, from {len(scenes)} script sentences")
+                except Exception:
+                    pass
 
             _update(current_scene=0, progress=55)
 
@@ -851,6 +858,14 @@ def _run_generation(
                         # (freeze-frame if model returned shorter clip)
                         lip_raw = out_dir / "lip_raw.mp4"
                         _download_url(clip_url, lip_raw)
+                        try:   # diagnostic: is the lip-sync clip as long as the voiceover?
+                            _lip_s = _audio_duration(lip_raw); _aud_s = _audio_duration(full_audio_path)
+                            _log(video_id, f"Lip-sync clip {_lip_s:.1f}s vs voiceover {_aud_s:.1f}s")
+                            if _lip_s < _aud_s - 1.5:
+                                _log(video_id, "WARNING: lip-sync clip is SHORTER than the voiceover - "
+                                               "the remainder will be a frozen frame")
+                        except Exception:
+                            pass
                         _merge_av(lip_raw, full_audio_path, final)
                     else:
                         # Last resort: I2V + audio merge, no lip sync
@@ -1148,11 +1163,11 @@ def start_generation(
                 "wardrobe":           body.wardrobe or "",
                 "background":         body.background or "",
             })
-        # Always deliver exactly 4 scenes
-        while len(scenes) < 4:
-            scenes.append({**(scenes[-1] if scenes else {}),
-                           "visual_description": "", "voiceover_text": ""})
-        scenes = scenes[:4]
+        # Keep EVERY sentence: the talking head voices the whole script as one audio track.
+        # (An earlier version cut this list to 4 scenes, which silently dropped everything after
+        # the first 4 sentences - a 66s script came out as ~22s.)
+        if not scenes:
+            raise HTTPException(400, "The script is empty - nothing to voice.")
 
     elif body.scenes:
         scenes = body.scenes
@@ -1267,7 +1282,8 @@ def start_generation(
         voice_id = body.voice_id
 
     # ── Cost is billed directly by fal.ai — no internal credit deduction ────
-    cost = _credit_cost(body.model, len(scenes))   # kept for display / record only
+    # Talking head is one portrait + one audio track, so it is one "scene" for cost purposes
+    cost = _credit_cost(body.model, 1 if body.mode == "talking_head" else len(scenes))   # display / record only
 
     # ── Create video record ───────────────────────────────────────────────────
     video = Video(
