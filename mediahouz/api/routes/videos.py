@@ -710,6 +710,142 @@ def _merge_av_cinematic(video_path: Path, audio_path: Path, out_path: Path):
     )
 
 
+# ── Talking head: chunked Fabric (keeps the face from drifting over a long clip) ──────────────
+# One long Fabric clip drifts away from the portrait over time. Instead the voiceover is cut at natural
+# pauses into ~12s pieces, EACH piece is generated from the SAME original portrait, and the pieces are joined.
+# Cost is per output second, so the total is the same. Set TALKING_HEAD_CHUNK_SECONDS=0 for one single call.
+TALKING_HEAD_CHUNK_SECONDS = float(os.getenv("TALKING_HEAD_CHUNK_SECONDS", "12"))
+# Every other piece is punched in slightly so each join reads as a deliberate jump cut (1.0 = no zoom).
+TALKING_HEAD_JUMP_ZOOM = float(os.getenv("TALKING_HEAD_JUMP_ZOOM", "1.12"))
+
+
+def _video_size(path: Path):
+    """(width, height) of a video, rounded down to even numbers, or (0, 0) if unreadable."""
+    import subprocess
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+             "-of", "csv=p=0:s=x", str(path)],
+            capture_output=True, text=True, timeout=15,
+        )
+        w, h = r.stdout.strip().split("x")
+        return int(w) // 2 * 2, int(h) // 2 * 2
+    except Exception:
+        return 0, 0
+
+
+def _silence_midpoints(audio_path: Path) -> list:
+    """Times (seconds) in the middle of pauses in the speech - safe places to cut."""
+    import re as _re
+    import subprocess
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-i", str(audio_path), "-af", "silencedetect=noise=-35dB:d=0.25", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=120,
+        )
+    except Exception:
+        return []
+    starts = [float(x) for x in _re.findall(r"silence_start: (-?[0-9.]+)", r.stderr)]
+    ends = [float(x) for x in _re.findall(r"silence_end: (-?[0-9.]+)", r.stderr)]
+    return [(a + b) / 2 for a, b in zip(starts, ends) if (a + b) / 2 > 0]
+
+
+def _plan_chunks(total: float, cuts: list, target: float, min_len: float = 4.0) -> list:
+    """[(start, end), ...] pieces of about `target` seconds, cut at pauses where possible."""
+    max_len = target * 1.6
+    bounds, start = [0.0], 0.0
+    while total - start > max_len:
+        near = [c for c in cuts if start + min_len <= c <= start + max_len]
+        cut = min(near, key=lambda c: abs(c - (start + target))) if near else start + target
+        bounds.append(cut)
+        start = cut
+    bounds.append(total)
+    pieces = list(zip(bounds[:-1], bounds[1:]))
+    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < 2.5:   # no tiny tail piece
+        pieces[-2] = (pieces[-2][0], pieces[-1][1])
+        pieces.pop()
+    return pieces
+
+
+def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: Path, video_id: int):
+    """Fabric talking head built from several short pieces, each from the same portrait. Returns the joined mp4."""
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+
+    total = _audio_duration(full_audio_path)
+    if total <= 0:
+        raise RuntimeError("could not read voiceover duration")
+    if TALKING_HEAD_CHUNK_SECONDS <= 0:
+        pieces = [(0.0, total)]
+    else:
+        pieces = _plan_chunks(total, _silence_midpoints(full_audio_path), max(6.0, TALKING_HEAD_CHUNK_SECONDS))
+    _log(video_id, f"Fabric chunked: voiceover {total:.1f}s -> {len(pieces)} piece(s): "
+                   + ", ".join(f"{b - a:.1f}s" for a, b in pieces) + " (same portrait for every piece)")
+
+    jobs = []
+    for i, (a, b) in enumerate(pieces):
+        piece_audio = out_dir / f"voice_chunk_{i}.mp3"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(full_audio_path), "-ss", f"{a:.3f}", "-to", f"{b:.3f}",
+             "-c:a", "libmp3lame", "-q:a", "2", str(piece_audio), "-loglevel", "error"],
+            check=True, timeout=120,
+        )
+        url = _upload_audio_to_r2(piece_audio, video_id)
+        if not url:
+            raise RuntimeError("could not upload an audio piece to a public URL")
+        jobs.append((i, url))
+
+    _ledger_add("fabric_seconds", total)          # worker threads cannot write to the per-thread ledger
+    _ledger_add("fabric_calls", len(jobs))
+
+    def work(job):
+        i, url = job
+        last = None
+        for attempt in (1, 2):
+            try:
+                video_url = _generate_fabric_talking(portrait_url, url)
+                dest = out_dir / f"lip_chunk_{i}.mp4"
+                _download_url(video_url, dest)
+                return i, dest
+            except Exception as exc:
+                last = exc
+                _log(video_id, f"Fabric piece {i} attempt {attempt} failed: {exc}")
+        raise RuntimeError(f"Fabric piece {i} failed twice: {last}")
+
+    with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+        done = sorted(pool.map(work, jobs))
+
+    # same encoding AND same frame size for every piece, then join (a plain concat needs identical streams).
+    # Every other piece is punched in a little (crop + scale back up) so the joins look like deliberate jump cuts.
+    base_w, base_h = _video_size(done[0][1])
+    zoom = TALKING_HEAD_JUMP_ZOOM
+    norm = []
+    for i, path in done:
+        n = out_dir / f"lip_norm_{i}.mp4"
+        w, h = (base_w, base_h) if base_w else _video_size(path)
+        if base_w and zoom > 1.0 and i % 2 == 1:
+            # crop to 1/zoom of the frame, centred sideways and kept toward the top so the head stays in frame
+            vf = (f"crop=trunc(iw/{zoom}/2)*2:trunc(ih/{zoom}/2)*2:(iw-out_w)/2:(ih-out_h)*0.35,"
+                  f"scale={w}:{h}:flags=lanczos")
+        elif base_w:
+            vf = f"scale={w}:{h}"
+        else:
+            vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(path), "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-vf", vf, str(n), "-loglevel", "error"],
+            check=True, timeout=300,
+        )
+        norm.append(n)
+    list_file = out_dir / "lip_concat.txt"
+    list_file.write_text("\n".join(f"file '{n.as_posix()}'" for n in norm))
+    joined = out_dir / "lip_joined.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                    "-c", "copy", str(joined), "-loglevel", "error"], check=True, timeout=300)
+    _log(video_id, f"Fabric chunked: joined clip {_audio_duration(joined):.1f}s vs voiceover {total:.1f}s")
+    return joined
+
+
 # ── Credit pricing ────────────────────────────────────────────────────────────
 def _credit_cost(model: str, num_scenes: int, seconds_per_scene: int = 5) -> int:
     price_map = {
@@ -826,18 +962,19 @@ def _run_generation(
                     import fal_client as _fal
                     clip_url = None
 
-                    # VEED Fabric: portrait + full script audio -> talking video as long as the audio
+                    # VEED Fabric in short pieces from the SAME portrait (stops the face drifting over a long clip)
+                    clip_url = None
+                    fabric_clip_path = None
                     try:
-                        _log(video_id, f"Trying VEED Fabric ({FABRIC_RESOLUTION}) for talking head…")
-                        _ledger_add("fabric_seconds", _audio_duration(full_audio_path))
-                        clip_url = _generate_fabric_talking(portrait_stable_url, audio_public_url)
-                        _log(video_id, f"Fabric talking head succeeded: {clip_url}")
+                        _log(video_id, f"Trying VEED Fabric ({FABRIC_RESOLUTION}, chunked) for talking head…")
+                        fabric_clip_path = _fabric_talking_chunked(portrait_stable_url, full_audio_path, out_dir, video_id)
+                        _log(video_id, f"Fabric talking head succeeded: {fabric_clip_path}")
                     except Exception as e:
                         _log(video_id, f"Fabric talking head failed: {e}")
-                        clip_url = None
+                        fabric_clip_path = None
 
                     # Fallback: Wav2Lip (image + audio)
-                    if not clip_url:
+                    if not fabric_clip_path:
                         try:
                             _log(video_id, "Trying Wav2Lip…")
                             _ledger_add("wav2lip_calls")
@@ -853,7 +990,10 @@ def _run_generation(
                         except Exception as e:
                             _log(video_id, f"Wav2Lip failed: {e}")
 
-                    if clip_url:
+                    if fabric_clip_path:
+                        import shutil as _sh
+                        _sh.copy2(str(fabric_clip_path), str(final))   # pieces keep their own synced audio
+                    elif clip_url:
                         # Download result then extend to full audio duration
                         # (freeze-frame if model returned shorter clip)
                         lip_raw = out_dir / "lip_raw.mp4"
