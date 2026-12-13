@@ -87,6 +87,13 @@ FAL_KEY = os.getenv("FAL_KEY", "")
 # ── Replicate helpers ─────────────────────────────────────────────────────────
 REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN", "")
 
+# The persona is not married: never let a wedding or engagement ring appear on screen.
+# Flux ignores "no X" wording, so the image prompt asks for bare fingers (a positive description),
+# and Kling-style video models also get a negative prompt.
+NO_RING_PROMPT = "bare hands with no rings, no jewellery on the fingers, "
+NO_RING_NEGATIVE = "ring, wedding ring, wedding band, engagement ring, finger jewellery, diamond ring"
+
+
 def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio: str, lora_scale: float = 0.85) -> str:
     """
     Generate a scene image via fal.ai Flux Dev LoRA.
@@ -106,6 +113,8 @@ def _generate_scene_image_lora(lora_weights_url: str, prompt: str, aspect_ratio:
     }
     image_size = size_map.get(aspect_ratio, "portrait_16_9")
 
+    if NO_RING_PROMPT not in prompt:
+        prompt = f"{prompt.rstrip(' ,')}, {NO_RING_PROMPT.rstrip(' ,')}"
     result = fal_client.subscribe(
         "fal-ai/flux-lora",
         arguments={
@@ -165,7 +174,8 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
         "aspect_ratio": aspect_ratio,
     }
     _ledger_add("i2v_clips")
-    if negative_prompt and model in ("kling-v3", "kling-v2", "kling-v4"):
+    negative_prompt = f"{negative_prompt}, {NO_RING_NEGATIVE}" if negative_prompt else NO_RING_NEGATIVE
+    if model in ("kling-v3", "kling-v2", "kling-v4"):
         payload["negative_prompt"] = negative_prompt
     try:
         result = _fal_post(endpoint, payload, timeout=360)
