@@ -368,7 +368,11 @@ def _ledger_summary(video_id: int, note: str = ""):
 
 
 def _log(video_id: int, msg: str):
-    """Append a log line to the video's log file for debugging."""
+    """Append a log line to the video's log file, and echo it to the Railway logs."""
+    try:
+        print(f"[video {video_id}] {msg}", flush=True)
+    except Exception:
+        pass
     try:
         log_path = OUTPUT_DIR / f"video_{video_id}" / "generation.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -496,6 +500,31 @@ VLOG_NEGATIVE = (
 )   # "480p" ($0.08/s, default) or "720p" ($0.15/s)
 
 
+# fal_client.subscribe() waits with no deadline, so a missed "finished" signal can hang a video for hours.
+# This submits the job, polls its status every few seconds and gives up after FAL_PIECE_TIMEOUT seconds.
+FAL_PIECE_TIMEOUT = int(os.getenv("FAL_PIECE_TIMEOUT", "1200"))
+FAL_POLL_SECONDS = 5
+
+
+def _fal_run(endpoint: str, arguments: dict, max_wait: int = 0, video_id: int = 0):
+    import time
+    import fal_client
+    max_wait = max_wait or FAL_PIECE_TIMEOUT
+    handle = fal_client.submit(endpoint, arguments=arguments)
+    rid = getattr(handle, "request_id", "?")
+    if video_id:
+        _log(video_id, f"fal request {rid} submitted to {endpoint}")
+    start = time.time()
+    while True:
+        status = handle.status()
+        if isinstance(status, fal_client.Completed):
+            break
+        if time.time() - start > max_wait:
+            raise TimeoutError(f"fal request {rid} on {endpoint} not finished after {max_wait}s")
+        time.sleep(FAL_POLL_SECONDS)
+    return handle.get()
+
+
 def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "") -> str:
     """
     VEED Fabric 1.0: still image + speech audio -> talking video, mouth synced to the audio.
@@ -503,9 +532,9 @@ def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "
     """
     import fal_client
     _ledger_add("fabric_calls")
-    result = fal_client.subscribe(
+    result = _fal_run(
         "veed/fabric-1.0",
-        arguments={
+        {
             "image_url":  image_url,
             "audio_url":  audio_url,
             "resolution": resolution or FABRIC_RESOLUTION,
@@ -535,7 +564,7 @@ def _generate_kling_avatar(image_url: str, audio_url: str) -> str:
     """Kling AI Avatar: still image + speech audio -> talking video as long as the audio. Returns the video URL."""
     import fal_client
     _ledger_add("kling_avatar_calls")
-    result = fal_client.subscribe(KLING_AVATAR_ENDPOINT, arguments={"image_url": image_url, "audio_url": audio_url})
+    result = _fal_run(KLING_AVATAR_ENDPOINT, {"image_url": image_url, "audio_url": audio_url})
     url = _extract_video_url(result)
     if not url:
         raise RuntimeError(f"Kling Avatar returned no video. Result: {result}")
