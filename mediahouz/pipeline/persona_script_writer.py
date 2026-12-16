@@ -63,23 +63,43 @@ def write_persona_scripts(
     )
 
     client = Groq(api_key=GROQ_KEY)
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user",   "content": user_msg},
-        ],
-        temperature=0.9,
-        max_tokens=3200,
-    )
-
-    raw = response.choices[0].message.content.strip()
-
-    # Strip reasoning tokens and markdown fences
-    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-    raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
-    raw = re.sub(r"\n?```$", "", raw)
-    raw = raw.strip()
+    raw = ""
+    last_err = None
+    # Try a few attempts: reasoning models can spend the whole token budget
+    # thinking and return empty text, so keep reasoning low and retry.
+    for attempt in range(3):
+        kwargs = dict(
+            model=GROQ_MODEL,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user",   "content": user_msg},
+            ],
+            temperature=0.8,
+            max_tokens=4200,
+        )
+        if "gpt-oss" in str(GROQ_MODEL):
+            kwargs["reasoning_effort"] = "low"
+        try:
+            response = client.chat.completions.create(**kwargs)
+        except TypeError:
+            kwargs.pop("reasoning_effort", None)
+            response = client.chat.completions.create(**kwargs)
+        raw = (response.choices[0].message.content or "").strip()
+        raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+        raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
+        raw = re.sub(r"\n?```$", "", raw).strip()
+        i, j = raw.find("["), raw.rfind("]")
+        if i != -1 and j > i:
+            raw = raw[i:j + 1]
+        try:
+            json.loads(raw)
+            break
+        except Exception as exc:
+            last_err = exc
+            print(f"[persona_script_writer] attempt {attempt + 1} gave unusable output ({exc}); retrying", flush=True)
+            raw = ""
+    if not raw:
+        raise ValueError(f"Script writer returned no usable JSON: {last_err}")
 
     scripts: List[Dict[str, Any]] = json.loads(raw)
     scripts = [s for s in scripts if isinstance(s, dict)]
