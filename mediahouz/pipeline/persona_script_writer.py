@@ -70,7 +70,7 @@ def write_persona_scripts(
             {"role": "user",   "content": user_msg},
         ],
         temperature=0.9,
-        max_tokens=4000,
+        max_tokens=3200,
     )
 
     raw = response.choices[0].message.content.strip()
