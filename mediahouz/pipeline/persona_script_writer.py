@@ -44,6 +44,41 @@ Each object has exactly these keys:
 """
 
 
+def _parse_scripts(raw: str):
+    """Turn model text into a list of script dicts. Tolerates fences, prose, bad newlines and truncation."""
+    raw = re.sub(r"<think>.*?</think>", "", raw or "", flags=re.DOTALL).strip()
+    raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw).strip()
+    # 1) whole text, or the outermost object / array
+    candidates = [raw]
+    for o, c in (("{", "}"), ("[", "]")):
+        i, j = raw.find(o), raw.rfind(c)
+        if i != -1 and j > i:
+            candidates.append(raw[i:j + 1])
+    for cand in candidates:
+        try:
+            data = json.loads(cand, strict=False)
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            for key in ("scripts", "options", "results"):
+                if isinstance(data.get(key), list):
+                    data = data[key]
+                    break
+        if isinstance(data, list) and any(isinstance(x, dict) and x.get("script") for x in data):
+            return [x for x in data if isinstance(x, dict) and x.get("script")]
+    # 2) salvage whatever complete script strings exist (handles truncated output)
+    found = []
+    for m in re.finditer(r'"script"\s*:\s*"((?:[^"\\]|\\.)*)"', raw, flags=re.DOTALL):
+        try:
+            text = json.loads('"' + m.group(1).replace("\n", "\\n") + '"')
+        except Exception:
+            text = m.group(1)
+        if len(text.split()) >= 30:
+            found.append({"script": text.strip()})
+    return found
+
+
 def write_persona_scripts(
     skill_sheet_path: Path,
     num_options: int = 4,
@@ -58,46 +93,54 @@ def write_persona_scripts(
         f"Read this persona skill sheet fully. "
         f"Generate exactly {num_options} distinct scripts following the persona's structure, voice, and style. "
         f"Each script must cover a different topic from the topics bank. "
-        f"Return ONLY the JSON array of {num_options} objects with keys: index, title, topic, script, hook, word_count.\n\n"
+        f"Return ONLY a JSON object of the form {{\"scripts\": [ ... ]}} holding {num_options} objects with keys: index, title, topic, script, hook, word_count. "
+        f"Inside every text value use single quotes or none, never double quotes, and no line breaks.\n\n"
         f"SKILL SHEET:\n{skill_sheet}"
     )
 
     client = Groq(api_key=GROQ_KEY)
     raw = ""
     last_err = None
-    # Try a few attempts: reasoning models can spend the whole token budget
-    # thinking and return empty text, so keep reasoning low and retry.
-    for attempt in range(3):
-        kwargs = dict(
-            model=GROQ_MODEL,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user",   "content": user_msg},
-            ],
-            temperature=0.8,
-            max_tokens=4200,
-        )
-        if "gpt-oss" in str(GROQ_MODEL):
-            kwargs["reasoning_effort"] = "low"
-        try:
-            response = client.chat.completions.create(**kwargs)
-        except TypeError:
-            kwargs.pop("reasoning_effort", None)
-            response = client.chat.completions.create(**kwargs)
-        raw = (response.choices[0].message.content or "").strip()
-        raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-        raw = re.sub(r"^```[a-zA-Z]*\n?", "", raw)
-        raw = re.sub(r"\n?```$", "", raw).strip()
-        i, j = raw.find("["), raw.rfind("]")
-        if i != -1 and j > i:
-            raw = raw[i:j + 1]
-        try:
-            json.loads(raw)
-            break
-        except Exception as exc:
-            last_err = exc
-            print(f"[persona_script_writer] attempt {attempt + 1} gave unusable output ({exc}); retrying", flush=True)
+    # Models tried in order. Reasoning models can burn the token budget thinking
+    # and return empty text, so a non-reasoning model is the fallback.
+    models = [GROQ_MODEL, "llama-3.3-70b-versatile", "openai/gpt-oss-20b"]
+    for model in models:
+        use_json = True
+        for attempt in range(2):
+            kwargs = dict(
+                model=model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user",   "content": user_msg},
+                ],
+                temperature=0.8,
+                max_tokens=3800,
+            )
+            if "gpt-oss" in model:
+                kwargs["reasoning_effort"] = "low"
+            if use_json:
+                kwargs["response_format"] = {"type": "json_object"}
+            try:
+                response = client.chat.completions.create(**kwargs)
+            except Exception as exc:
+                last_err = exc
+                print(f"[persona_script_writer] {model} attempt {attempt + 1} API error: {str(exc)[:300]}", flush=True)
+                if use_json and "response_format" in str(exc).lower():
+                    use_json = False
+                    continue  # JSON mode refused: retry this model without it
+                break  # try the next model
+            choice = response.choices[0]
+            raw = (choice.message.content or "").strip()
+            print(f"[persona_script_writer] {model} attempt {attempt + 1} finish={choice.finish_reason} chars={len(raw)}", flush=True)
+            parsed = _parse_scripts(raw)
+            if len(parsed) >= 2:
+                raw = json.dumps(parsed)
+                break
+            last_err = ValueError(f"unusable output starting: {raw[:160]!r}")
+            print(f"[persona_script_writer] {model} attempt {attempt + 1} unusable: {raw[:200]!r}", flush=True)
             raw = ""
+        if raw:
+            break
     if not raw:
         raise ValueError(f"Script writer returned no usable JSON: {last_err}")
 
