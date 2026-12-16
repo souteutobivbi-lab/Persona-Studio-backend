@@ -469,6 +469,14 @@ export default function Create() {
                 </div>
                 <p style={{ fontSize:14, lineHeight:1.7, margin:0, whiteSpace:'pre-wrap' }}>{s.script}</p>
                 {s.word_count && <div style={{ fontSize:11, color:'var(--fg-muted)', marginTop:8 }}>{s.word_count} words</div>}
+                {Array.isArray(s.sources) && s.sources.length > 0 && (
+                  <details style={{ marginTop:8 }} onClick={e => e.stopPropagation()}>
+                    <summary style={{ fontSize:12, cursor:'pointer', color:'var(--fg-muted)' }}>Sources ({s.sources.length})</summary>
+                    <ul style={{ fontSize:12, color:'var(--fg-muted)', margin:'6px 0 0', paddingLeft:18, lineHeight:1.5 }}>
+                      {s.sources.map((r, k) => <li key={k}>{r}</li>)}
+                    </ul>
+                  </details>
+                )}
               </div>
             ))}
           </div>

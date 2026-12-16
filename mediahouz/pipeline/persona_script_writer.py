@@ -93,7 +93,7 @@ def write_persona_scripts(
         f"Read this persona skill sheet fully. "
         f"Generate exactly {num_options} distinct scripts following the persona's structure, voice, and style. "
         f"Each script must cover a different topic from the topics bank. "
-        f"Return ONLY a JSON object of the form {{\"scripts\": [ ... ]}} holding {num_options} objects with keys: index, title, topic, script, hook, word_count. "
+        f"Return ONLY a JSON object of the form {{\"scripts\": [ ... ]}} holding {num_options} objects with keys: index, title, topic, script, hook, word_count, sources (a list of full reference strings, only from the skill sheet's REFERENCES list; empty list if none). "
         f"Inside every text value use single quotes or none, never double quotes, and no line breaks.\n\n"
         f"SKILL SHEET:\n{skill_sheet}"
     )
@@ -114,7 +114,7 @@ def write_persona_scripts(
                     {"role": "user",   "content": user_msg},
                 ],
                 temperature=0.8,
-                max_tokens=3800,
+                max_tokens=3000,
             )
             if "gpt-oss" in model:
                 kwargs["extra_body"] = {"reasoning_effort": "low"}   # extra_body works on older groq SDKs too
@@ -153,6 +153,8 @@ def write_persona_scripts(
         s.setdefault("topic", "")
         s.setdefault("hook", "")
         s.setdefault("word_count", len(s.get("script", "").split()))
+        if not isinstance(s.get("sources"), list):
+            s["sources"] = [str(s["sources"])] if s.get("sources") else []
 
     return scripts
 
