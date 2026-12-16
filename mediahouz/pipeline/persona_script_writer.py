@@ -117,7 +117,7 @@ def write_persona_scripts(
                 max_tokens=3800,
             )
             if "gpt-oss" in model:
-                kwargs["reasoning_effort"] = "low"
+                kwargs["extra_body"] = {"reasoning_effort": "low"}   # extra_body works on older groq SDKs too
             if use_json:
                 kwargs["response_format"] = {"type": "json_object"}
             try:
