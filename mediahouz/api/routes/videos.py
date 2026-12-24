@@ -324,7 +324,8 @@ def _upload_audio_to_r2(audio_path: Path, video_id: int) -> str | None:
         if R2_PUBLIC_URL:
             return f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
         return None
-    except Exception:
+    except Exception as exc:
+        print(f"[video {video_id}] audio upload to R2 failed: {exc!r}", flush=True)
         return None
 
 
@@ -504,9 +505,12 @@ VLOG_NEGATIVE = (
 # This submits the job, polls its status every few seconds and gives up after FAL_PIECE_TIMEOUT seconds.
 FAL_PIECE_TIMEOUT = int(os.getenv("FAL_PIECE_TIMEOUT", "1200"))
 FAL_POLL_SECONDS = 5
+# A talking-head piece is about 12 seconds of video and normally finishes in a few minutes. Waiting 20 minutes
+# made a stuck job look frozen for an hour, so each piece gets a shorter deadline, then one retry.
+TALKING_HEAD_PIECE_TIMEOUT = int(os.getenv("TALKING_HEAD_PIECE_TIMEOUT", "600"))
 
 
-def _fal_run(endpoint: str, arguments: dict, max_wait: int = 0, video_id: int = 0):
+def _fal_run(endpoint: str, arguments: dict, max_wait: int = 0, video_id: int = 0, on_submit=None):
     import time
     import fal_client
     max_wait = max_wait or FAL_PIECE_TIMEOUT
@@ -514,18 +518,36 @@ def _fal_run(endpoint: str, arguments: dict, max_wait: int = 0, video_id: int = 
     rid = getattr(handle, "request_id", "?")
     if video_id:
         _log(video_id, f"fal request {rid} submitted to {endpoint}")
+    if on_submit:
+        try:
+            on_submit(rid)
+        except Exception:
+            pass
     start = time.time()
+    last_beat = start
     while True:
         status = handle.status()
         if isinstance(status, fal_client.Completed):
             break
-        if time.time() - start > max_wait:
+        waited = time.time() - start
+        if video_id and time.time() - last_beat >= 45:   # heartbeat: shows queued vs running in the log
+            last_beat = time.time()
+            pos = getattr(status, "position", None)
+            state = type(status).__name__ + (f" (queue position {pos})" if pos is not None else "")
+            _log(video_id, f"fal request {rid}: {state}, waited {int(waited)}s of {max_wait}s")
+        if waited > max_wait:
+            try:   # stop the abandoned job so it is not left running on fal
+                handle.cancel()
+                if video_id:
+                    _log(video_id, f"fal request {rid} cancelled after {max_wait}s")
+            except Exception:
+                pass
             raise TimeoutError(f"fal request {rid} on {endpoint} not finished after {max_wait}s")
         time.sleep(FAL_POLL_SECONDS)
     return handle.get()
 
 
-def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "") -> str:
+def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "", on_submit=None, video_id: int = 0) -> str:
     """
     VEED Fabric 1.0: still image + speech audio -> talking video, mouth synced to the audio.
     The output video is exactly as long as the audio. Returns the video URL.
@@ -539,6 +561,7 @@ def _generate_fabric_talking(image_url: str, audio_url: str, resolution: str = "
             "audio_url":  audio_url,
             "resolution": resolution or FABRIC_RESOLUTION,
         },
+        max_wait=TALKING_HEAD_PIECE_TIMEOUT, video_id=video_id, on_submit=on_submit,
     )
     url = _extract_video_url(result)
     if not url:
@@ -560,11 +583,12 @@ def _talking_engine(quality: str = "") -> str:
     return "kling" if q in ("standard", "kling", "cheap", "economy") else "fabric"
 
 
-def _generate_kling_avatar(image_url: str, audio_url: str) -> str:
+def _generate_kling_avatar(image_url: str, audio_url: str, on_submit=None, video_id: int = 0) -> str:
     """Kling AI Avatar: still image + speech audio -> talking video as long as the audio. Returns the video URL."""
     import fal_client
     _ledger_add("kling_avatar_calls")
-    result = _fal_run(KLING_AVATAR_ENDPOINT, {"image_url": image_url, "audio_url": audio_url})
+    result = _fal_run(KLING_AVATAR_ENDPOINT, {"image_url": image_url, "audio_url": audio_url},
+                      max_wait=TALKING_HEAD_PIECE_TIMEOUT, video_id=video_id, on_submit=on_submit)
     url = _extract_video_url(result)
     if not url:
         raise RuntimeError(f"Kling Avatar returned no video. Result: {result}")
@@ -847,7 +871,149 @@ def _plan_chunks(total: float, cuts: list, target: float, min_len: float = 4.0) 
     return pieces
 
 
-def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: Path, video_id: int, engine: str = "fabric"):
+def _stitch_lip_pieces(done, out_dir: Path) -> Path:
+    """Join talking-head pieces [(index, path), ...] into one mp4 (same size/encoding, alternate jump-cut zoom)."""
+    import subprocess
+    base_w, base_h = _video_size(done[0][1])
+    zoom = TALKING_HEAD_JUMP_ZOOM
+    norm = []
+    for i, path in done:
+        n = out_dir / f"lip_norm_{i}.mp4"
+        w, h = (base_w, base_h) if base_w else _video_size(path)
+        if base_w and zoom > 1.0 and i % 2 == 1:
+            vf = (f"crop=trunc(iw/{zoom}/2)*2:trunc(ih/{zoom}/2)*2:(iw-out_w)/2:(ih-out_h)*0.35,"
+                  f"scale={w}:{h}:flags=lanczos")
+        elif base_w:
+            vf = f"scale={w}:{h}"
+        else:
+            vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(path), "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-vf", vf, str(n), "-loglevel", "error"],
+            check=True, timeout=300,
+        )
+        norm.append(n)
+    list_file = out_dir / "lip_concat.txt"
+    list_file.write_text("\n".join(f"file '{n.as_posix()}'" for n in norm))
+    joined = out_dir / "lip_joined.mp4"
+    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
+                    "-c", "copy", str(joined), "-loglevel", "error"], check=True, timeout=300)
+    return joined
+
+
+def _lip_manifest_key(video_id: int) -> str:
+    return f"videos/video_{video_id}/lip_jobs.json"
+
+
+def _save_lip_manifest(video_id: int, manifest: dict):
+    """Keep the fal request ids in R2 so a restarted server can still finish the video. Best effort."""
+    try:
+        if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+            return
+        _r2_client().put_object(Bucket=R2_BUCKET_NAME, Key=_lip_manifest_key(video_id),
+                                Body=json.dumps(manifest).encode(), ContentType="application/json")
+    except Exception as exc:
+        _log(video_id, f"could not save piece manifest: {exc}")
+
+
+def _load_lip_manifest(video_id: int):
+    try:
+        if not R2_ACCOUNT_ID or not R2_ACCESS_KEY_ID:
+            return None
+        obj = _r2_client().get_object(Bucket=R2_BUCKET_NAME, Key=_lip_manifest_key(video_id))
+        return json.loads(obj["Body"].read())
+    except Exception:
+        return None
+
+
+def _finish_from_manifest(video_id: int, manifest: dict):
+    """Collect the finished pieces from fal by request id, join them, upload and mark the video done."""
+    import time
+    import fal_client
+    from sqlmodel import Session as _Sess
+    from ..db import engine as _db_engine
+    out_dir = OUTPUT_DIR / f"video_{video_id}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    endpoint = manifest["endpoint"]
+    pieces = manifest.get("pieces") or {}
+    if not pieces:
+        raise RuntimeError("no fal pieces were recorded for this video")
+    _log(video_id, f"Resuming: collecting {len(pieces)} piece(s) from fal")
+    done = []
+    for i_str, rid in sorted(pieces.items(), key=lambda kv: int(kv[0])):
+        start = time.time()
+        while True:
+            st = fal_client.status(endpoint, rid)
+            if isinstance(st, fal_client.Completed):
+                break
+            if time.time() - start > FAL_PIECE_TIMEOUT:
+                raise TimeoutError(f"piece {i_str} ({rid}) still not finished")
+            time.sleep(FAL_POLL_SECONDS)
+        url = _extract_video_url(fal_client.result(endpoint, rid))
+        if not url:
+            raise RuntimeError(f"piece {i_str} ({rid}) has no video")
+        dest = out_dir / f"lip_chunk_{i_str}.mp4"
+        _download_url(url, dest)
+        done.append((int(i_str), dest))
+    joined = _stitch_lip_pieces(done, out_dir)
+    final = out_dir / "final.mp4"
+    import shutil as _sh
+    _sh.copy2(str(joined), str(final))
+    try:
+        public_url = _upload_to_r2(final, f"videos/video_{video_id}/final.mp4")
+    except Exception:
+        public_url = str(final)
+    secs = int(_audio_duration(final)) or 30
+    with _Sess(_db_engine) as s:
+        v = s.get(Video, video_id)
+        if v:
+            v.status, v.progress, v.output_path = "done", 100, public_url
+            v.duration_sec, v.finished_at, v.error = secs, datetime.utcnow(), None
+            s.add(v); s.commit()
+    _log(video_id, f"Resumed and finished: {secs}s video ready")
+
+
+def resume_orphaned_jobs():
+    """Run at startup. A restart (for example a deploy) kills a running generation thread. For videos left
+    mid-generation, finish them from the saved fal pieces, or mark them failed so they do not hang forever."""
+    try:
+        from datetime import timedelta
+        from sqlmodel import Session as _Sess
+        from ..db import engine as _db_engine
+        cutoff = datetime.utcnow() - timedelta(hours=6)
+        with _Sess(_db_engine) as s:
+            stuck = [v.id for v in s.exec(select(Video).where(Video.status.in_(["generating", "pending"]))).all()
+                     if v.created_at and v.created_at > cutoff]
+    except Exception as exc:
+        print(f"[resume] could not check for orphaned videos: {exc}", flush=True)
+        return
+    for vid in stuck:
+        manifest = _load_lip_manifest(vid)
+        if not manifest:
+            _mark_failed(vid, "The server restarted during generation, so this video was stopped. Please run it again.")
+            continue
+        print(f"[resume] video {vid}: resuming from {len(manifest.get('pieces', {}))} saved piece(s)", flush=True)
+        try:
+            _finish_from_manifest(vid, manifest)
+        except Exception as exc:
+            _log(vid, f"Resume failed: {exc!r}")
+            _mark_failed(vid, f"Could not finish after a server restart: {exc}")
+
+
+def _mark_failed(video_id: int, message: str):
+    try:
+        from sqlmodel import Session as _Sess
+        from ..db import engine as _db_engine
+        with _Sess(_db_engine) as s:
+            v = s.get(Video, video_id)
+            if v:
+                v.status, v.error, v.finished_at = "error", message, datetime.utcnow()   # the frontend stops polling on "error"
+                s.add(v); s.commit()
+    except Exception as exc:
+        print(f"[resume] could not mark video {video_id} failed: {exc}", flush=True)
+
+
+def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: Path, video_id: int, engine: str = "fabric", on_progress=None):
     """Talking head (Fabric or Kling Avatar) built from several short pieces, each from the same portrait.
     Returns the joined mp4."""
     import subprocess
@@ -883,50 +1049,38 @@ def _fabric_talking_chunked(portrait_url: str, full_audio_path: Path, out_dir: P
     _ledger_add("kling_avatar_seconds" if use_kling else "fabric_seconds", total)
     _ledger_add("kling_avatar_calls" if use_kling else "fabric_calls", len(jobs))
 
+    endpoint = KLING_AVATAR_ENDPOINT if use_kling else "veed/fabric-1.0"
+    manifest = {"engine": engine, "endpoint": endpoint, "total": total, "pieces": {}}
+    _save_lip_manifest(video_id, manifest)   # survives a server restart, so the pieces can still be joined
+
     def work(job):
         i, url = job
         last = None
         for attempt in (1, 2):
             try:
-                video_url = gen(portrait_url, url)
+                def _remember(rid, i=i):
+                    manifest["pieces"][str(i)] = rid
+                    _save_lip_manifest(video_id, manifest)
+                video_url = gen(portrait_url, url, on_submit=_remember, video_id=video_id)
                 dest = out_dir / f"lip_chunk_{i}.mp4"
                 _download_url(video_url, dest)
+                _log(video_id, f"{label} piece {i} finished and downloaded")
+                if on_progress:
+                    try:
+                        on_progress()
+                    except Exception:
+                        pass
                 return i, dest
             except Exception as exc:
                 last = exc
-                _log(video_id, f"{label} piece {i} attempt {attempt} failed: {exc}")
+                _log(video_id, f"{label} piece {i} attempt {attempt} failed: {exc!r}")
         raise RuntimeError(f"{label} piece {i} failed twice: {last}")
 
     with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
         done = sorted(pool.map(work, jobs))
 
-    # same encoding AND same frame size for every piece, then join (a plain concat needs identical streams).
-    # Every other piece is punched in a little (crop + scale back up) so the joins look like deliberate jump cuts.
-    base_w, base_h = _video_size(done[0][1])
-    zoom = TALKING_HEAD_JUMP_ZOOM
-    norm = []
-    for i, path in done:
-        n = out_dir / f"lip_norm_{i}.mp4"
-        w, h = (base_w, base_h) if base_w else _video_size(path)
-        if base_w and zoom > 1.0 and i % 2 == 1:
-            # crop to 1/zoom of the frame, centred sideways and kept toward the top so the head stays in frame
-            vf = (f"crop=trunc(iw/{zoom}/2)*2:trunc(ih/{zoom}/2)*2:(iw-out_w)/2:(ih-out_h)*0.35,"
-                  f"scale={w}:{h}:flags=lanczos")
-        elif base_w:
-            vf = f"scale={w}:{h}"
-        else:
-            vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(path), "-c:v", "libx264", "-preset", "fast", "-crf", "20",
-             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-vf", vf, str(n), "-loglevel", "error"],
-            check=True, timeout=300,
-        )
-        norm.append(n)
-    list_file = out_dir / "lip_concat.txt"
-    list_file.write_text("\n".join(f"file '{n.as_posix()}'" for n in norm))
-    joined = out_dir / "lip_joined.mp4"
-    subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file),
-                    "-c", "copy", str(joined), "-loglevel", "error"], check=True, timeout=300)
+    _log(video_id, f"{label} chunked: all {len(done)} pieces downloaded, joining them now")
+    joined = _stitch_lip_pieces(done, out_dir)
     _log(video_id, f"{label} chunked: joined clip {_audio_duration(joined):.1f}s vs voiceover {total:.1f}s")
     return joined
 
@@ -1052,14 +1206,18 @@ def _run_generation(
                     # Engine: per-video choice (premium = VEED Fabric, standard = Kling Avatar).
                     clip_url = None
                     fabric_clip_path = None
-                    engine = _talking_engine(lipsync_quality)
-                    _log(video_id, f"Talking head quality={lipsync_quality or '(default ' + TALKING_HEAD_QUALITY + ')'} -> engine={engine}")
+                    lip_engine = _talking_engine(lipsync_quality)
+                    _log(video_id, f"Talking head quality={lipsync_quality or '(default ' + TALKING_HEAD_QUALITY + ')'} -> engine={lip_engine}")
                     try:
-                        _log(video_id, f"Trying {'Kling Avatar' if engine == 'kling' else 'VEED Fabric (' + FABRIC_RESOLUTION + ')'}, chunked, for talking head…")
-                        fabric_clip_path = _fabric_talking_chunked(portrait_stable_url, full_audio_path, out_dir, video_id, engine)
-                        _log(video_id, f"Talking head ({engine}) succeeded: {fabric_clip_path}")
+                        _log(video_id, f"Trying {'Kling Avatar' if lip_engine == 'kling' else 'VEED Fabric (' + FABRIC_RESOLUTION + ')'}, chunked, for talking head…")
+                        _pieces_done = [0]
+                        def _tick():   # moves the bar from 55% towards 85% as each piece finishes
+                            _pieces_done[0] += 1
+                            _update(progress=min(85, 55 + 6 * _pieces_done[0]))
+                        fabric_clip_path = _fabric_talking_chunked(portrait_stable_url, full_audio_path, out_dir, video_id, lip_engine, on_progress=_tick)
+                        _log(video_id, f"Talking head ({lip_engine}) succeeded: {fabric_clip_path}")
                     except Exception as e:
-                        _log(video_id, f"Talking head ({engine}) failed: {e}")
+                        _log(video_id, f"Talking head ({lip_engine}) failed: {e}")
                         fabric_clip_path = None
 
                     # Fallback: Wav2Lip (image + audio)
@@ -1067,9 +1225,10 @@ def _run_generation(
                         try:
                             _log(video_id, "Trying Wav2Lip…")
                             _ledger_add("wav2lip_calls")
-                            result = _fal.subscribe(
+                            result = _fal_run(
                                 "fal-ai/wav2lip",
-                                arguments={"face_image_url": portrait_stable_url, "audio_url": audio_public_url},
+                                {"face_image_url": portrait_stable_url, "audio_url": audio_public_url},
+                                max_wait=TALKING_HEAD_PIECE_TIMEOUT, video_id=video_id,
                             )
                             _log(video_id, f"Wav2Lip raw result: {result}")
                             clip_url = (result.get("video") or {}).get("url") or result.get("url")
@@ -1317,7 +1476,11 @@ def _run_generation(
         import traceback
         _log(video_id, f"PIPELINE ERROR: {exc}\n{traceback.format_exc()}")
         _ledger_summary(video_id, "ended in error")
-        _update(status="error", error=str(exc), finished_at=datetime.utcnow())
+        try:
+            _update(status="error", error=str(exc), finished_at=datetime.utcnow())
+        except Exception as exc2:   # never leave the video "generating" forever because the error write failed
+            _log(video_id, f"Could not save the error with _update ({exc2!r}); using the fallback")
+            _mark_failed(video_id, str(exc))
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -1446,8 +1609,29 @@ def start_generation(
             from pipeline.lifestyle_script_writer import vlog_brief_from, write_vlog_script
         except ImportError:
             from mediahouz.pipeline.lifestyle_script_writer import vlog_brief_from, write_vlog_script
-        _vlog_brief = "" if sk_mode == "comedy" else vlog_brief_from(body.situation or "", skill_text_in)
-        if _vlog_brief:
+        try:
+            from pipeline.cooking_script_writer import is_cooking_sheet, write_cooking_script
+        except ImportError:
+            from mediahouz.pipeline.cooking_script_writer import is_cooking_sheet, write_cooking_script
+        _cook_text = raw_sheet if not looks_like_name else sheet_path.read_text(encoding="utf-8", errors="ignore")
+        _is_cook = sk_mode != "comedy" and is_cooking_sheet(_cook_text)
+        _vlog_brief = "" if (sk_mode == "comedy" or _is_cook) else vlog_brief_from(body.situation or "", skill_text_in)
+        if _is_cook:
+            _cp = session.get(Persona, body.persona_id) if body.persona_id else None
+            if _cp and _cp.user_id != user.id:
+                _cp = None
+            print("[videos] Cooking skill sheet -> write_cooking_script", flush=True)
+            try:
+                scenes = write_cooking_script(
+                    _cook_text,
+                    situation=body.situation or "",
+                    num_scenes=max(2, min(int(body.num_scenes or 5), 6)),
+                    character_description=(body.character_description or (_cp.character_description if _cp else "")),
+                    voice_tone=(_cp.voice_tone if _cp else ""),
+                )
+            except ValueError as exc:
+                raise HTTPException(400, str(exc))
+        elif _vlog_brief:
             _vp = session.get(Persona, body.persona_id) if body.persona_id else None
             if _vp and _vp.user_id != user.id:
                 _vp = None
