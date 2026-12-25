@@ -174,12 +174,12 @@ export async function getVoiceStatus() {
   return get('/api/personas/voices/status')
 }
 
-export async function generateTTS(voiceId, text) {
+export async function generateTTS(voiceId, text, options = {}) {
   const token = getToken()
   const res = await fetch(`${BASE}/api/personas/voices/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ voice_id: voiceId, text }),
+    body: JSON.stringify({ voice_id: voiceId, text, ...options }),
   })
   if (!res.ok) {
     const data = await res.json().catch(() => ({}))

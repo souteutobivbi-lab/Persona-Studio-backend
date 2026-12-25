@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { listVoices, cloneVoice, generateTTS, getVoiceStatus, deleteVoice, listPersonas } from '../api/client'
 import './Page.css'
 
-const MAX_TEST_CHARS = 600
+const MAX_CHARS = 5000
+const MODELS = [
+  { id: 'eleven_turbo_v2',        label: 'Fast (Turbo v2)' },
+  { id: 'eleven_multilingual_v2', label: 'High quality (Multilingual v2)' },
+]
+const slug = (t) => (t || 'voice').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'voice'
+const fmtDur = (sec) => (sec && isFinite(sec)) ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}` : '–'
 
 export default function Voices() {
   const [voices, setVoices]     = useState([])
@@ -16,11 +22,16 @@ export default function Voices() {
   const [deleting, setDeleting]   = useState('')
   const audioRef = useRef(null)
 
-  // voiceover test
-  const [selected, setSelected] = useState(null)
-  const [text, setText]         = useState('')
-  const [making, setMaking]     = useState(false)
-  const [audioUrl, setAudioUrl] = useState('')
+  // voiceover studio
+  const [voiceId, setVoiceId]     = useState('')
+  const [voiceFilter, setVoiceFilter] = useState('')
+  const [text, setText]           = useState('')
+  const [model, setModel]         = useState(MODELS[0].id)
+  const [stability, setStability] = useState(0.5)
+  const [similarity, setSimilarity] = useState(0.75)
+  const [speed, setSpeed]         = useState(1.0)
+  const [making, setMaking]       = useState(false)
+  const [takes, setTakes]         = useState([])
   const [testError, setTestError] = useState('')
 
   // clone
@@ -38,6 +49,8 @@ export default function Voices() {
       setStatus(s)
       const mine = (Array.isArray(v) ? v : []).some(isMine)
       setTab(mine ? 'mine' : 'all')
+      const list = Array.isArray(v) ? v : []
+      setVoiceId(cur => cur || (list.find(isMine) || list[0] || {}).voice_id || '')
     } catch (e) {
       setNotice(`Could not load voices: ${e.message}`)
     } finally {
@@ -74,19 +87,34 @@ export default function Voices() {
     }
   }
 
+  const selected = voices.find(v => v.voice_id === voiceId) || null
+
   async function makeVoiceover() {
-    if (!selected || !text.trim()) return
+    if (!selected || !text.trim() || making) return
     setMaking(true); setTestError('')
-    if (audioUrl) URL.revokeObjectURL(audioUrl)
-    setAudioUrl('')
     try {
-      const blob = await generateTTS(selected.voice_id, text.trim())
-      setAudioUrl(URL.createObjectURL(blob))
+      const blob = await generateTTS(selected.voice_id, text.trim(), {
+        model_id: model, stability, similarity_boost: similarity, speed,
+      })
+      const url = URL.createObjectURL(blob)
+      const take = { id: Date.now(), url, voiceName: selected.name, text: text.trim(), model, duration: 0,
+                     file: `${slug(selected.name)}-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.mp3` }
+      const probe = new Audio(url)
+      probe.onloadedmetadata = () => setTakes(prev => prev.map(t => t.id === take.id ? { ...t, duration: probe.duration } : t))
+      setTakes(prev => [take, ...prev].slice(0, 10))
     } catch (e) {
       setTestError(e.message)
     } finally {
       setMaking(false)
     }
+  }
+
+  function removeTake(id) {
+    setTakes(prev => {
+      const t = prev.find(x => x.id === id)
+      if (t) URL.revokeObjectURL(t.url)
+      return prev.filter(x => x.id !== id)
+    })
   }
 
   async function doClone() {
@@ -122,7 +150,7 @@ export default function Voices() {
     try {
       await deleteVoice(v.voice_id)
       setVoices(prev => prev.filter(x => x.voice_id !== v.voice_id))
-      if (selected?.voice_id === v.voice_id) { setSelected(null); setAudioUrl('') }
+      if (voiceId === v.voice_id) setVoiceId('')
       setCloneMsg(`Deleted "${v.name}".`)
     } catch (e) {
       setNotice(`Delete failed: ${e.message}`)
@@ -169,31 +197,105 @@ export default function Voices() {
 
       {notice && <div style={{ marginBottom: 16, fontSize: 13, color: '#EF4444' }}>{notice}</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 32 }}>
-        {/* Voiceover test */}
-        <div className="card" style={{ padding: 20 }}>
-          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Test a voiceover</div>
-          <div style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 12 }}>
-            {selected ? <>Voice: <b>{selected.name}</b></> : 'Pick a voice below with "Use for test".'} Each test uses ElevenLabs credits.
-          </div>
-          <textarea rows={4} maxLength={MAX_TEST_CHARS} placeholder="Type the line you want to hear"
-                    value={text} onChange={e => setText(e.target.value)} />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" disabled={!selected || !text.trim() || making} onClick={makeVoiceover}>
-              {making ? 'Generating…' : 'Generate voiceover'}
-            </button>
-            <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{text.length}/{MAX_TEST_CHARS}</span>
-          </div>
-          {testError && <div style={{ marginTop: 10, fontSize: 13, color: '#EF4444' }}>{testError}</div>}
-          {audioUrl && (
-            <div style={{ marginTop: 14 }}>
-              <audio controls src={audioUrl} style={{ width: '100%' }} />
-              <a className="btn btn-ghost" style={{ marginTop: 8, display: 'inline-block', fontSize: 13 }}
-                 href={audioUrl} download={`voiceover-${(selected?.name || 'voice').replace(/\s+/g, '-')}.mp3`}>Download MP3</a>
+      <div className="card" style={{ padding: 22, marginBottom: 24 }}>
+        <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Voiceover studio</div>
+        <div style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 16 }}>
+          Write or paste your script, pick a voice, generate and download the MP3. Every take counts against your ElevenLabs credits.
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 22 }}>
+          <div style={{ minWidth: 0 }}>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>Script</label>
+            <textarea rows={11} maxLength={MAX_CHARS} placeholder="Paste or type the voiceover script"
+                      value={text} onChange={e => setText(e.target.value)}
+                      style={{ width: '100%', boxSizing: 'border-box', marginTop: 6, resize: 'vertical' }} />
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 6 }}>
+              {text.length}/{MAX_CHARS} characters · {text.trim() ? text.trim().split(/\s+/).length : 0} words · about {fmtDur((text.trim() ? text.trim().split(/\s+/).length : 0) / 2.6 / speed)} spoken (estimate)
             </div>
-          )}
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>Voice</label>
+            <input placeholder="Search voices" value={voiceFilter} onChange={e => setVoiceFilter(e.target.value)}
+                   style={{ width: '100%', boxSizing: 'border-box', margin: '6px 0' }} />
+            <select value={voiceId} onChange={e => setVoiceId(e.target.value)} style={{ width: '100%', boxSizing: 'border-box' }}>
+              {!voiceId && <option value="">Choose a voice</option>}
+              {(() => {
+                const f = voiceFilter.trim().toLowerCase()
+                const ok = v => !f || `${v.name} ${v.accent} ${v.gender}`.toLowerCase().includes(f) || v.voice_id === voiceId
+                const mine = voices.filter(v => isMine(v) && ok(v))
+                const lib  = voices.filter(v => !isMine(v) && ok(v))
+                const opt  = v => <option key={v.voice_id} value={v.voice_id}>{v.name}{[v.gender, v.accent].filter(Boolean).length ? ` (${[v.gender, v.accent].filter(Boolean).join(', ')})` : ''}</option>
+                return [
+                  mine.length > 0 && <optgroup key="m" label="My voices">{mine.map(opt)}</optgroup>,
+                  lib.length  > 0 && <optgroup key="l" label="Library">{lib.map(opt)}</optgroup>,
+                ]
+              })()}
+            </select>
+            <div style={{ display: 'flex', gap: 8, margin: '8px 0 14px', flexWrap: 'wrap' }}>
+              <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13 }} disabled={!selected} onClick={() => selected && preview(selected)}>
+                {selected && playing === selected.voice_id ? 'Stop preview' : 'Preview voice'}
+              </button>
+            </div>
+
+            <label style={{ fontSize: 13, fontWeight: 600 }}>Model</label>
+            <select value={model} onChange={e => setModel(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', margin: '6px 0 14px' }}>
+              {MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+
+            {[
+              ['Stability', stability, setStability, 0, 1, 0.05, 'Lower is more expressive, higher is steadier'],
+              ['Similarity', similarity, setSimilarity, 0, 1, 0.05, 'Higher sticks closer to the original voice'],
+              ['Speed', speed, setSpeed, 0.7, 1.2, 0.05, '1.0 is normal pace'],
+            ].map(([label, val, set, min, max, step, hint]) => (
+              <div key={label} style={{ marginBottom: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                  <span style={{ fontWeight: 600 }}>{label}</span><span>{Number(val).toFixed(2)}</span>
+                </div>
+                <input type="range" min={min} max={max} step={step} value={val}
+                       onChange={e => set(parseFloat(e.target.value))} style={{ width: '100%' }} />
+                <div style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{hint}</div>
+              </div>
+            ))}
+            <button className="btn btn-outline" style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => { setStability(0.5); setSimilarity(0.75); setSpeed(1.0) }}>Reset settings</button>
+          </div>
         </div>
 
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 18, flexWrap: 'wrap' }}>
+          <button className="btn btn-primary" disabled={!selected || !text.trim() || making} onClick={makeVoiceover}>
+            {making ? 'Generating…' : 'Generate voiceover'}
+          </button>
+          {!selected && <span style={{ fontSize: 13, color: 'var(--fg-muted)' }}>Choose a voice first.</span>}
+        </div>
+        {testError && <div style={{ marginTop: 12, fontSize: 13, color: '#EF4444', wordBreak: 'break-word' }}>{testError}</div>}
+
+        {takes.length > 0 && (
+          <div style={{ marginTop: 22 }}>
+            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Your takes</div>
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10 }}>
+              Kept until you leave or refresh this page, so download the ones you want.
+            </div>
+            <div style={{ display: 'grid', gap: 12 }}>
+              {takes.map(t => (
+                <div key={t.id} className="card" style={{ padding: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', fontSize: 13 }}>
+                    <span><b>{t.voiceName}</b> · {fmtDur(t.duration)} · {MODELS.find(m => m.id === t.model)?.label || t.model}</span>
+                    <span style={{ display: 'flex', gap: 8 }}>
+                      <a className="btn btn-primary" style={{ padding: '4px 12px', fontSize: 12 }} href={t.url} download={t.file}>Download MP3</a>
+                      <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setText(t.text)}>Reuse script</button>
+                      <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => removeTake(t.id)}>Remove</button>
+                    </span>
+                  </div>
+                  <audio controls src={t.url} style={{ width: '100%', marginTop: 10 }} />
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.text}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div style={{ marginBottom: 32 }}>
         {/* Clone */}
         <div className="card" style={{ padding: 20 }}>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Clone a voice</div>
@@ -235,7 +337,7 @@ export default function Voices() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 }}>
           {shown.map(v => (
             <div key={v.voice_id} className="card"
-                 style={{ padding: 16, outline: selected?.voice_id === v.voice_id ? '2px solid var(--accent)' : 'none' }}>
+                 style={{ padding: 16, outline: voiceId === v.voice_id ? '2px solid var(--accent)' : 'none' }}>
               <div style={{ fontWeight: 700, fontSize: 15 }}>
                 {v.name}
                 {isMine(v) && <span style={{ fontSize: 11, background: 'var(--accent)', color: '#fff', padding: '1px 7px', borderRadius: 100, marginLeft: 8 }}>{v.category}</span>}
@@ -247,8 +349,8 @@ export default function Voices() {
                 <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => preview(v)}>
                   {playing === v.voice_id ? 'Stop' : 'Preview'}
                 </button>
-                <button className="btn btn-outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => setSelected(v)}>
-                  {selected?.voice_id === v.voice_id ? 'Selected' : 'Use for test'}
+                <button className="btn btn-outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => { setVoiceId(v.voice_id); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>
+                  {voiceId === v.voice_id ? 'Selected' : 'Use for voiceover'}
                 </button>
                 <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => copyId(v.voice_id)}>
                   {copied === v.voice_id ? 'Copied' : 'Copy ID'}

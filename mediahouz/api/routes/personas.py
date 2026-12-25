@@ -318,9 +318,21 @@ def voice_sample(voice_id: str):
                     headers={"Cache-Control": "public, max-age=3600"})
 
 
+ALLOWED_TTS_MODELS = {"eleven_turbo_v2", "eleven_multilingual_v2"}
+MAX_TTS_CHARS = 5000
+
+
+def _clamp(value, lo, hi, default):
+    try:
+        return max(lo, min(hi, float(value)))
+    except (TypeError, ValueError):
+        return default
+
+
 @router.post("/voices/tts")
 async def text_to_speech(body: dict, user: User = Depends(get_current_user)):
-    """Convert script text to speech using a chosen ElevenLabs voice. Returns audio/mpeg."""
+    """Convert script text to speech with a chosen ElevenLabs voice. Returns audio/mpeg.
+    Optional body fields: model_id, stability (0-1), similarity_boost (0-1), speed (0.7-1.2)."""
     from fastapi.responses import Response
     if not ELEVENLABS_API_KEY:
         raise HTTPException(400, "ElevenLabs API key not configured")
@@ -328,18 +340,26 @@ async def text_to_speech(body: dict, user: User = Depends(get_current_user)):
     text     = body.get("text", "").strip()
     if not voice_id or not text:
         raise HTTPException(422, "voice_id and text are required")
+    if len(text) > MAX_TTS_CHARS:
+        raise HTTPException(422, f"Script is too long ({len(text)} characters). The limit is {MAX_TTS_CHARS}.")
+    model_id = body.get("model_id") or "eleven_turbo_v2"
+    if model_id not in ALLOWED_TTS_MODELS:
+        raise HTTPException(422, "Unknown model.")
+    settings = {
+        "stability":        _clamp(body.get("stability"), 0.0, 1.0, 0.5),
+        "similarity_boost": _clamp(body.get("similarity_boost"), 0.0, 1.0, 0.75),
+    }
+    speed = _clamp(body.get("speed"), 0.7, 1.2, 1.0)
+    if abs(speed - 1.0) > 0.001:
+        settings["speed"] = speed
     resp = httpx.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
         headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
-        json={
-            "text": text,
-            "model_id": "eleven_turbo_v2",
-            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
-        },
-        timeout=60,
+        json={"text": text, "model_id": model_id, "voice_settings": settings},
+        timeout=120,
     )
     if resp.status_code != 200:
-        raise HTTPException(resp.status_code, f"ElevenLabs TTS error: {resp.text[:200]}")
+        raise HTTPException(resp.status_code, f"ElevenLabs TTS error: {resp.text[:300]}")
     return Response(content=resp.content, media_type="audio/mpeg",
                     headers={"Cache-Control": "no-store"})
 
