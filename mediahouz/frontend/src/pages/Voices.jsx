@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { listVoices, cloneVoice, generateTTS, getVoiceStatus } from '../api/client'
+import { listVoices, cloneVoice, generateTTS, getVoiceStatus, deleteVoice, listPersonas } from '../api/client'
 import './Page.css'
 
 const MAX_TEST_CHARS = 600
@@ -13,6 +13,7 @@ export default function Voices() {
   const [playing, setPlaying]   = useState('')            // voice_id being previewed
   const [notice, setNotice]     = useState('')
   const [copied, setCopied]     = useState('')
+  const [deleting, setDeleting]   = useState('')
   const audioRef = useRef(null)
 
   // voiceover test
@@ -101,6 +102,32 @@ export default function Voices() {
       setCloneMsg(`Clone failed: ${e.message}`)
     } finally {
       setCloning(false)
+    }
+  }
+
+  function canDelete(v) { return ['cloned', 'generated'].includes(v.category) }
+
+  async function removeVoice(v) {
+    setNotice('')
+    let usedBy = []
+    try {
+      const ps = await listPersonas()
+      usedBy = (Array.isArray(ps) ? ps : []).filter(p => p.elevenlabs_voice_id === v.voice_id).map(p => p.name)
+    } catch {}
+    const warn = usedBy.length
+      ? `\n\nThis voice is set on: ${usedBy.join(', ')}. Their voice will be cleared.`
+      : ''
+    if (!window.confirm(`Delete the cloned voice "${v.name}" from ElevenLabs? This cannot be undone.${warn}`)) return
+    setDeleting(v.voice_id)
+    try {
+      await deleteVoice(v.voice_id)
+      setVoices(prev => prev.filter(x => x.voice_id !== v.voice_id))
+      if (selected?.voice_id === v.voice_id) { setSelected(null); setAudioUrl('') }
+      setCloneMsg(`Deleted "${v.name}".`)
+    } catch (e) {
+      setNotice(`Delete failed: ${e.message}`)
+    } finally {
+      setDeleting('')
     }
   }
 
@@ -226,6 +253,12 @@ export default function Voices() {
                 <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => copyId(v.voice_id)}>
                   {copied === v.voice_id ? 'Copied' : 'Copy ID'}
                 </button>
+                {canDelete(v) && (
+                  <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13, color: '#EF4444' }}
+                          disabled={deleting === v.voice_id} onClick={() => removeVoice(v)}>
+                    {deleting === v.voice_id ? 'Deleting…' : 'Delete'}
+                  </button>
+                )}
               </div>
             </div>
           ))}

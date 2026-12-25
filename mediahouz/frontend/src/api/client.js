@@ -204,6 +204,10 @@ export async function cloneVoice(name, description, audioFiles) {
   return data
 }
 
+export async function deleteVoice(voiceId) {
+  return del(`/api/personas/voices/${voiceId}`)
+}
+
 export async function startLoraTraining(personaId) {
   return post(`/api/personas/${personaId}/train-lora`, {})
 }

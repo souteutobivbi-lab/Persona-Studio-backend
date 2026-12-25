@@ -344,6 +344,33 @@ async def text_to_speech(body: dict, user: User = Depends(get_current_user)):
                     headers={"Cache-Control": "no-store"})
 
 
+@router.delete("/voices/{voice_id}")
+def delete_voice(voice_id: str, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """Delete a cloned voice from ElevenLabs, and clear it from this user's personas that use it."""
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(400, "ElevenLabs API key not configured")
+    headers = {"xi-api-key": ELEVENLABS_API_KEY}
+    detail = httpx.get(f"https://api.elevenlabs.io/v1/voices/{voice_id}", headers=headers, timeout=10)
+    if detail.status_code == 404:
+        raise HTTPException(404, "That voice no longer exists on ElevenLabs.")
+    if detail.status_code != 200:
+        raise HTTPException(detail.status_code, detail.text[:300])
+    if detail.json().get("category", "") not in ("cloned", "generated"):
+        raise HTTPException(400, "Only cloned voices can be deleted here.")
+    resp = httpx.delete(f"https://api.elevenlabs.io/v1/voices/{voice_id}", headers=headers, timeout=20)
+    if resp.status_code not in (200, 204):
+        raise HTTPException(resp.status_code, resp.text[:300])
+    cleared = 0
+    for p in session.exec(select(Persona).where(Persona.user_id == user.id,
+                                                Persona.elevenlabs_voice_id == voice_id)).all():
+        p.elevenlabs_voice_id = ""
+        session.add(p)
+        cleared += 1
+    if cleared:
+        session.commit()
+    return {"deleted": voice_id, "personas_cleared": cleared}
+
+
 @router.post("/voices/clone")
 async def clone_voice(
     name: str = Form(...),
