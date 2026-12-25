@@ -446,6 +446,36 @@ export default function Create() {
             </details>
           </div>
 
+          {/* import-step1 */}
+          {!isTalkingHead && (
+            <div className="form-group">
+              <button type="button" className="btn btn-outline" style={{ fontSize:13, padding:'6px 12px' }} onClick={() => setShowImport(s => !s)}>
+                {showImport ? 'Hide scene import' : 'Or paste my own scenes'}
+              </button>
+              {showImport && (
+                <div className="card" style={{ padding:14, marginTop:10 }}>
+                  <div style={{ fontSize:13, color:'var(--fg-muted)', marginBottom:8 }}>
+                    One scene per line. A leading number is ignored. This skips the AI script and goes straight to your settings.
+                  </div>
+                  <textarea rows={8} value={importText} onChange={e => setImportText(e.target.value)}
+                            placeholder="Paste one scene prompt per line"
+                            style={{ width:'100%', fontSize:13, boxSizing:'border-box', resize:'vertical' }} />
+                  <label style={{ fontSize:12, fontWeight:600, display:'block', margin:'10px 0 4px' }}>Add to the end of every scene (optional)</label>
+                  <input value={importSuffix} onChange={e => setImportSuffix(e.target.value)}
+                         placeholder="e.g. 16:9 widescreen, natural speed, realistic, no text, no logos"
+                         style={{ width:'100%', boxSizing:'border-box' }} />
+                  <div style={{ marginTop:10 }}>
+                    <button type="button" className="btn btn-primary" style={{ fontSize:13, padding:'6px 14px' }}
+                            disabled={!importText.trim()}
+                            onClick={() => { setScriptScenes(parseImportedScenes(importText, importSuffix.trim())); setTitle(title || `${niche} video`); setShowImport(false); setStep(2) }}>
+                      Use these scenes
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {error && <div className="create-error">{error}</div>}
 
           <div className="create-footer">
