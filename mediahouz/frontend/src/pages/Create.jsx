@@ -47,6 +47,22 @@ const BACKGROUND_PRESETS = [
 
 function defaultShots(n) { return Array.from({ length: n }, (_, i) => ({ ...DEFAULT_SHOT, index: i })) }
 
+// Turns pasted text into scenes: one scene per line. A leading "1", "1.", "1)" or "1 (0-5)" is ignored.
+// Optional "||" splits the visual prompt from a voiceover line.
+function parseImportedScenes(text, suffix) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  return lines.map((raw, i) => {
+    const cleaned = raw.replace(/^\s*\d+\s*(\([^)]*\))?\s*[.:)\-]?\s*/, '')
+    const [visual, vo] = cleaned.split('||').map(s => s.trim())
+    const prompt = suffix ? `${visual}, ${suffix}` : visual
+    return {
+      index: i, visual_description: prompt, visual_prompt: prompt, prompt,
+      voiceover_text: vo || '', narration: vo || '',
+      duration: 5, camera_move: '', mood: '', scene_location: '',
+    }
+  })
+}
+
 export default function Create() {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -95,6 +111,9 @@ export default function Create() {
 
   // Cinematic voiceover
   const [cinematicVoiceover, setCinematicVoiceover] = useState(false)
+  const [importText, setImportText]   = useState('')
+  const [importSuffix, setImportSuffix] = useState('')
+  const [showImport, setShowImport]     = useState(false)
   const [cinematicVoiceId, setCinematicVoiceId]     = useState('')
 
   const [personas, setPersonas]       = useState([])
@@ -144,8 +163,9 @@ export default function Create() {
 
   useEffect(() => {
     if (!model) return
-    estimateCost(model, scenes).then(setEstimate)
-  }, [model, scenes])
+    const n = (!isTalkingHead && scriptScenes.length) ? scriptScenes.length : scenes
+    estimateCost(model, n).then(setEstimate)
+  }, [model, scenes, scriptScenes.length, isTalkingHead])
 
   // Poll video status while generating
   useEffect(() => {
@@ -926,14 +946,48 @@ export default function Create() {
           <h2 className="create-ttl">Review script & settings</h2>
 
           <div className="form-group">
-            <label>Script ({scriptScenes.length} scenes) — click to edit voiceover</label>
+            <button type="button" className="btn btn-outline" style={{ fontSize:13, padding:'6px 12px' }} onClick={() => setShowImport(s => !s)}>
+              {showImport ? 'Hide scene import' : 'Paste my own scenes'}
+            </button>
+            {showImport && (
+              <div className="card" style={{ padding:14, marginTop:10 }}>
+                <div style={{ fontSize:13, color:'var(--fg-muted)', marginBottom:8 }}>
+                  One scene per line. A leading number is ignored. Importing replaces the scenes below.
+                </div>
+                <textarea rows={8} value={importText} onChange={e => setImportText(e.target.value)}
+                          placeholder="Paste one scene prompt per line"
+                          style={{ width:'100%', fontSize:13, boxSizing:'border-box', resize:'vertical' }} />
+                <label style={{ fontSize:12, fontWeight:600, display:'block', margin:'10px 0 4px' }}>Add to the end of every scene (optional)</label>
+                <input value={importSuffix} onChange={e => setImportSuffix(e.target.value)}
+                       placeholder="e.g. 16:9 widescreen, natural speed, realistic, no text, no logos"
+                       style={{ width:'100%', boxSizing:'border-box' }} />
+                <div style={{ marginTop:10 }}>
+                  <button type="button" className="btn btn-primary" style={{ fontSize:13, padding:'6px 14px' }}
+                          disabled={!importText.trim()}
+                          onClick={() => { setScriptScenes(parseImportedScenes(importText, importSuffix.trim())); setShowImport(false) }}>
+                    Use these scenes
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="form-group">
+            <label>Script ({scriptScenes.length} scenes) — edit the visual prompt or voiceover</label>
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               {scriptScenes.map((sc, i) => (
                 <div key={i} className="scene-card card" style={{ padding:'14px 16px' }}>
                   <div className="scene-num" style={{ marginBottom:6 }}>Scene {i + 1}</div>
-                  <div className="scene-prompt" style={{ marginBottom:10, fontSize:13, color:'var(--fg-muted)' }}>
-                    {sc.visual_description || sc.visual_prompt || sc.prompt || ''}
-                  </div>
+                  <textarea
+                    rows={3}
+                    value={sc.visual_description || sc.visual_prompt || sc.prompt || ''}
+                    onChange={e => {
+                      const updated = [...scriptScenes]
+                      updated[i] = { ...updated[i], visual_description: e.target.value, visual_prompt: e.target.value, prompt: e.target.value }
+                      setScriptScenes(updated)
+                    }}
+                    style={{ width:'100%', marginBottom:10, fontSize:13, lineHeight:1.5, color:'var(--fg-muted)', resize:'vertical', boxSizing:'border-box' }}
+                  />
                   <div style={{ borderTop:'1px solid var(--border)', paddingTop:10 }}>
                     <label style={{ fontSize:11, fontWeight:600, color:'var(--fg-muted)', textTransform:'uppercase', letterSpacing:'0.05em', display:'block', marginBottom:4 }}>
                       Voiceover / script line
