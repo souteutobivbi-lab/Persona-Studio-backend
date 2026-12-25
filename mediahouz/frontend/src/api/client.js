@@ -170,6 +170,10 @@ export async function listVoices() {
   return get('/api/personas/voices')
 }
 
+export async function getVoiceStatus() {
+  return get('/api/personas/voices/status')
+}
+
 export async function generateTTS(voiceId, text) {
   const token = getToken()
   const res = await fetch(`${BASE}/api/personas/voices/tts`, {

@@ -10,6 +10,7 @@ const NAV = [
   { to: '/app/personas',  label: 'Personas',        icon: '◎' },
   { to: '/app/templates', label: 'Templates',       icon: '⊞' },
   { to: '/app/styles',    label: 'Visual styles',   icon: '◈' },
+  { to: '/app/voices',    label: 'Voices',          icon: '♪' },
   { to: '/app/create',    label: 'Create video',    icon: '+',  highlight: true },
 ]
 

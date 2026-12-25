@@ -251,6 +251,27 @@ def list_voices():
     return result
 
 
+@router.get("/voices/status")
+def voices_status(user: User = Depends(get_current_user)):
+    """Tell the Voices page whether the server's ElevenLabs key can list this account's voices."""
+    if not ELEVENLABS_API_KEY:
+        return {"configured": False, "can_list": False, "message": "No ElevenLabs key is set on the server."}
+    try:
+        r = httpx.get("https://api.elevenlabs.io/v1/voices",
+                      headers={"xi-api-key": ELEVENLABS_API_KEY}, timeout=10)
+    except Exception as exc:
+        return {"configured": True, "can_list": False, "message": f"Could not reach ElevenLabs: {exc}"}
+    if r.status_code == 200:
+        return {"configured": True, "can_list": True, "message": "", "count": len(r.json().get("voices", []))}
+    msg = ""
+    try:
+        d = r.json().get("detail")
+        msg = d.get("message", "") if isinstance(d, dict) else str(d or "")
+    except Exception:
+        pass
+    return {"configured": True, "can_list": False, "message": msg or f"ElevenLabs answered {r.status_code}."}
+
+
 @router.get("/voices/{voice_id}/sample")
 def voice_sample(voice_id: str):
     """

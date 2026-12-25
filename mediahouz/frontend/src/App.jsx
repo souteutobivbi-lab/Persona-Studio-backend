@@ -13,6 +13,7 @@ import Scripts    from './pages/Scripts'
 import Personas   from './pages/Personas'
 import Templates  from './pages/Templates'
 import Styles     from './pages/Styles'
+import Voices     from './pages/Voices'
 import Create     from './pages/Create'
 import Account    from './pages/Account'
 
@@ -49,6 +50,7 @@ export default function App() {
           <Route path="personas"      element={<Personas />} />
           <Route path="templates"     element={<Templates />} />
           <Route path="styles"        element={<Styles />} />
+          <Route path="voices"        element={<Voices />} />
           <Route path="create"        element={<Create />} />
           <Route path="account"       element={<Account />} />
         </Route>
