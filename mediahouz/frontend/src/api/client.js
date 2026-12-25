@@ -188,12 +188,13 @@ export async function generateTTS(voiceId, text, options = {}) {
   return res.blob()
 }
 
-export async function cloneVoice(name, description, audioFiles) {
+export async function cloneVoice(name, description, audioFiles, clean = false) {
   const token = getToken()
   const formData = new FormData()
   formData.append('name', name)
   formData.append('description', description || '')
   for (const f of audioFiles) formData.append('files', f)
+  formData.append('clean', clean ? 'true' : 'false')
   const res = await fetch(`${BASE}/api/personas/voices/clone`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -206,6 +207,23 @@ export async function cloneVoice(name, description, audioFiles) {
 
 export async function deleteVoice(voiceId) {
   return del(`/api/personas/voices/${voiceId}`)
+}
+
+export async function cleanAudio(file, mode = 'quick') {
+  const token = getToken()
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('mode', mode)
+  const res = await fetch(`${BASE}/api/personas/voices/clean`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: formData,
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(typeof data?.detail === 'string' ? data.detail : JSON.stringify(data?.detail || `HTTP ${res.status}`))
+  }
+  return res.blob()
 }
 
 export async function startLoraTraining(personaId) {

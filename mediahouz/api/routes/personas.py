@@ -391,11 +391,93 @@ def delete_voice(voice_id: str, user: User = Depends(get_current_user), session:
     return {"deleted": voice_id, "personas_cleared": cleared}
 
 
+MAX_CLEAN_BYTES   = 50 * 1024 * 1024
+MAX_CLEAN_SECONDS = 600
+
+
+def _probe_seconds(path: str) -> float:
+    import subprocess
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                            "-of", "default=nw=1:nk=1", path], capture_output=True, text=True, timeout=30)
+        return float(r.stdout.strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def _quick_clean(data: bytes, filename: str) -> bytes:
+    """Free, local noise reduction with ffmpeg: rumble filter + spectral noise reduction. Returns MP3 bytes."""
+    import subprocess, tempfile, os
+    suffix = os.path.splitext(filename or "")[1] or ".audio"
+    with tempfile.TemporaryDirectory() as d:
+        src, out = os.path.join(d, "in" + suffix), os.path.join(d, "out.mp3")
+        with open(src, "wb") as f:
+            f.write(data)
+        if _probe_seconds(src) > MAX_CLEAN_SECONDS:
+            raise HTTPException(422, f"Audio is longer than {MAX_CLEAN_SECONDS // 60} minutes. Trim it first.")
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-i", src, "-vn", "-af", "highpass=f=80,afftdn=nr=20:nf=-30",
+             "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-q:a", "2", out, "-loglevel", "error"],
+            capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or not os.path.exists(out):
+            raise HTTPException(422, f"Could not process that file: {r.stderr[-200:]}")
+        with open(out, "rb") as f:
+            return f.read()
+
+
+def _isolate_audio(data: bytes, filename: str) -> bytes:
+    """ElevenLabs Voice Isolator (costs 1,000 credits per minute of audio). Returns the cleaned audio bytes."""
+    import tempfile, os
+    if not ELEVENLABS_API_KEY:
+        raise HTTPException(400, "ElevenLabs API key not configured")
+    suffix = os.path.splitext(filename or "")[1] or ".audio"
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "in" + suffix)
+        with open(src, "wb") as f:
+            f.write(data)
+        if _probe_seconds(src) > MAX_CLEAN_SECONDS:
+            raise HTTPException(422, f"Audio is longer than {MAX_CLEAN_SECONDS // 60} minutes. Trim it first.")
+    resp = httpx.post(
+        "https://api.elevenlabs.io/v1/audio-isolation",
+        headers={"xi-api-key": ELEVENLABS_API_KEY},
+        files={"audio": (filename or "audio", data, "application/octet-stream")},
+        timeout=300,
+    )
+    if resp.status_code != 200:
+        raise HTTPException(resp.status_code, f"ElevenLabs noise removal error: {resp.text[:300]}")
+    return resp.content
+
+
+@router.post("/voices/clean")
+async def clean_audio(
+    file: UploadFile = File(...),
+    mode: str = Form("quick"),
+    user: User = Depends(get_current_user),
+):
+    """Remove background noise from an uploaded recording. mode: 'quick' (free, ffmpeg) or 'studio' (ElevenLabs, paid)."""
+    from fastapi.responses import Response
+    data = await file.read()
+    if not data:
+        raise HTTPException(422, "The file is empty.")
+    if len(data) > MAX_CLEAN_BYTES:
+        raise HTTPException(413, "File is too large. The limit is 50 MB.")
+    if mode == "studio":
+        out = _isolate_audio(data, file.filename or "audio")
+        media = "audio/mpeg"
+    elif mode == "quick":
+        out = _quick_clean(data, file.filename or "audio")
+        media = "audio/mpeg"
+    else:
+        raise HTTPException(422, "mode must be 'quick' or 'studio'.")
+    return Response(content=out, media_type=media, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/voices/clone")
 async def clone_voice(
     name: str = Form(...),
     description: str = Form(""),
     files: list[UploadFile] = File(...),
+    clean: bool = Form(False),
     user: User = Depends(get_current_user),
 ):
     """Clone a voice from uploaded audio files using ElevenLabs IVC."""
@@ -405,6 +487,8 @@ async def clone_voice(
     file_tuples = []
     for f in files:
         data = await f.read()
+        if clean:
+            data = _isolate_audio(data, f.filename or 'audio')
         file_tuples.append(("files", (f.filename, data, f.content_type or "audio/mpeg")))
 
     resp = httpx.post(

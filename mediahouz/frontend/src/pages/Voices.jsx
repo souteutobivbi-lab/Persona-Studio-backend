@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { listVoices, cloneVoice, generateTTS, getVoiceStatus, deleteVoice, listPersonas } from '../api/client'
+import { listVoices, cloneVoice, generateTTS, getVoiceStatus, deleteVoice, listPersonas, cleanAudio } from '../api/client'
 import './Page.css'
 
 const MAX_CHARS = 5000
@@ -7,6 +7,14 @@ const MODELS = [
   { id: 'eleven_turbo_v2',        label: 'Fast (Turbo v2)' },
   { id: 'eleven_multilingual_v2', label: 'High quality (Multilingual v2)' },
 ]
+const MAX_CLEAN_SECONDS = 600
+const fileDuration = (file) => new Promise(resolve => {
+  const url = URL.createObjectURL(file)
+  const a = new Audio(url)
+  a.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(isFinite(a.duration) ? a.duration : 0) }
+  a.onerror = () => { URL.revokeObjectURL(url); resolve(0) }
+})
+const credits = (sec) => Math.ceil((sec || 0) / 60 * 1000).toLocaleString()
 const slug = (t) => (t || 'voice').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'voice'
 const fmtDur = (sec) => (sec && isFinite(sec)) ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}` : '–'
 
@@ -40,6 +48,16 @@ export default function Voices() {
   const [cloneFiles, setCloneFiles] = useState([])
   const [cloning, setCloning]       = useState(false)
   const [cloneMsg, setCloneMsg]     = useState('')
+  const [cloneClean, setCloneClean] = useState(false)
+  const [cloneSecs, setCloneSecs]   = useState(0)
+
+  // clean audio tool
+  const [cleanFile, setCleanFile]   = useState(null)
+  const [cleanSecs, setCleanSecs]   = useState(0)
+  const [cleanMode, setCleanMode]   = useState('quick')   // 'quick' (free) | 'studio' (ElevenLabs)
+  const [cleaning, setCleaning]     = useState(false)
+  const [cleanMsg, setCleanMsg]     = useState('')
+  const [cleanOut, setCleanOut]     = useState(null)      // { url, file }
 
   async function load() {
     setLoading(true)
@@ -121,10 +139,10 @@ export default function Voices() {
     if (!cloneName.trim() || !cloneFiles.length) return
     setCloning(true); setCloneMsg('')
     try {
-      const v = await cloneVoice(cloneName.trim(), cloneDesc.trim(), cloneFiles)
+      const v = await cloneVoice(cloneName.trim(), cloneDesc.trim(), cloneFiles, cloneClean)
       setVoices(prev => [v, ...prev.filter(x => x.voice_id !== v.voice_id)])
       setTab('mine')
-      setCloneName(''); setCloneDesc(''); setCloneFiles([])
+      setCloneName(''); setCloneDesc(''); setCloneFiles([]); setCloneSecs(0)
       setCloneMsg(`Cloned "${v.name}". It is now in My voices.`)
     } catch (e) {
       setCloneMsg(`Clone failed: ${e.message}`)
@@ -156,6 +174,33 @@ export default function Voices() {
       setNotice(`Delete failed: ${e.message}`)
     } finally {
       setDeleting('')
+    }
+  }
+
+  async function onCloneFiles(list) {
+    const files = Array.from(list || []).slice(0, 5)
+    setCloneFiles(files)
+    const secs = await Promise.all(files.map(fileDuration))
+    setCloneSecs(secs.reduce((a, b) => a + b, 0))
+  }
+
+  async function onCleanFile(f) {
+    setCleanFile(f || null); setCleanMsg('')
+    if (cleanOut) { URL.revokeObjectURL(cleanOut.url); setCleanOut(null) }
+    setCleanSecs(f ? await fileDuration(f) : 0)
+  }
+
+  async function runClean() {
+    if (!cleanFile || cleaning) return
+    setCleaning(true); setCleanMsg('')
+    if (cleanOut) { URL.revokeObjectURL(cleanOut.url); setCleanOut(null) }
+    try {
+      const blob = await cleanAudio(cleanFile, cleanMode)
+      setCleanOut({ url: URL.createObjectURL(blob), file: `${slug(cleanFile.name.replace(/\.[^.]+$/, ''))}-clean.mp3` })
+    } catch (e) {
+      setCleanMsg(e.message)
+    } finally {
+      setCleaning(false)
     }
   }
 
@@ -295,7 +340,7 @@ export default function Voices() {
         )}
       </div>
 
-      <div style={{ marginBottom: 32 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 32 }}>
         {/* Clone */}
         <div className="card" style={{ padding: 20 }}>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Clone a voice</div>
@@ -305,13 +350,55 @@ export default function Voices() {
           </div>
           <input placeholder="Voice name" value={cloneName} onChange={e => setCloneName(e.target.value)} style={{ marginBottom: 8 }} />
           <input placeholder="Description (optional)" value={cloneDesc} onChange={e => setCloneDesc(e.target.value)} style={{ marginBottom: 8 }} />
-          <input type="file" accept="audio/*" multiple onChange={e => setCloneFiles(Array.from(e.target.files || []).slice(0, 5))} />
+          <input type="file" accept="audio/*" multiple onChange={e => onCloneFiles(e.target.files)} />
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13 }}>
+            <input type="checkbox" checked={cloneClean} onChange={e => setCloneClean(e.target.checked)} style={{ width: 'auto', marginTop: 3 }} />
+            <span>Remove background noise first (ElevenLabs Voice Isolator)
+              {cloneClean && <span style={{ display: 'block', color: 'var(--fg-muted)' }}>
+                Uses about {credits(cloneSecs)} credits for {fmtDur(cloneSecs)} of audio, on top of the clone itself.
+              </span>}
+            </span>
+          </label>
           <div style={{ marginTop: 10 }}>
             <button className="btn btn-primary" disabled={!cloneName.trim() || !cloneFiles.length || cloning} onClick={doClone}>
               {cloning ? 'Cloning…' : `Clone voice${cloneFiles.length ? ` (${cloneFiles.length} file${cloneFiles.length > 1 ? 's' : ''})` : ''}`}
             </button>
           </div>
           {cloneMsg && <div style={{ marginTop: 10, fontSize: 13, color: cloneMsg.startsWith('Clone failed') ? '#EF4444' : 'var(--fg-muted)' }}>{cloneMsg}</div>}
+        </div>
+
+        {/* Clean audio */}
+        <div className="card" style={{ padding: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Clean audio</div>
+          <div style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 12 }}>
+            Remove background noise from a recording, such as hiss, hum, room tone, traffic or music. Upload a file, pick a method, then download the result.
+          </div>
+          <input type="file" accept="audio/*,video/mp4" onChange={e => onCleanFile(e.target.files?.[0])} />
+          <div style={{ display: 'grid', gap: 8, margin: '12px 0' }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
+              <input type="radio" name="cleanmode" checked={cleanMode === 'quick'} onChange={() => setCleanMode('quick')} style={{ width: 'auto', marginTop: 3 }} />
+              <span><b>Quick clean (free)</b><span style={{ display: 'block', color: 'var(--fg-muted)' }}>Reduces steady noise such as hiss, hum and fans. It won't remove voices, traffic or music.</span></span>
+            </label>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
+              <input type="radio" name="cleanmode" checked={cleanMode === 'studio'} onChange={() => setCleanMode('studio')} style={{ width: 'auto', marginTop: 3 }} />
+              <span><b>Studio clean (ElevenLabs)</b><span style={{ display: 'block', color: 'var(--fg-muted)' }}>
+                Isolates the speech and strips almost everything else. Costs 1,000 credits per minute{cleanFile && cleanSecs ? `, so about ${credits(cleanSecs)} for this file` : ''}.
+              </span></span>
+            </label>
+          </div>
+          {cleanFile && cleanSecs > MAX_CLEAN_SECONDS && (
+            <div style={{ fontSize: 13, color: '#EF4444', marginBottom: 8 }}>This file is over {MAX_CLEAN_SECONDS / 60} minutes. Trim it first.</div>
+          )}
+          <button className="btn btn-primary" disabled={!cleanFile || cleaning || cleanSecs > MAX_CLEAN_SECONDS} onClick={runClean}>
+            {cleaning ? 'Cleaning…' : 'Clean audio'}
+          </button>
+          {cleanMsg && <div style={{ marginTop: 10, fontSize: 13, color: '#EF4444', wordBreak: 'break-word' }}>{cleanMsg}</div>}
+          {cleanOut && (
+            <div style={{ marginTop: 14 }}>
+              <audio controls src={cleanOut.url} style={{ width: '100%' }} />
+              <a className="btn btn-primary" style={{ marginTop: 8, display: 'inline-block', padding: '6px 14px', fontSize: 13 }} href={cleanOut.url} download={cleanOut.file}>Download cleaned MP3</a>
+            </div>
+          )}
         </div>
       </div>
 
