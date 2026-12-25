@@ -242,12 +242,12 @@ export default function Voices() {
 
       {notice && <div style={{ marginBottom: 16, fontSize: 13, color: '#EF4444' }}>{notice}</div>}
 
-      <div className="card" style={{ padding: 22, marginBottom: 24 }}>
+      <div className="card" style={{ padding: 22, marginBottom: 24, minWidth: 0, boxSizing: 'border-box', maxWidth: '100%' }}>
         <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 4 }}>Voiceover studio</div>
         <div style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 16 }}>
           Write or paste your script, pick a voice, generate and download the MP3. Every take counts against your ElevenLabs credits.
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 22 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 22 }}>
           <div style={{ minWidth: 0 }}>
             <label style={{ fontSize: 13, fontWeight: 600 }}>Script</label>
             <textarea rows={11} maxLength={MAX_CHARS} placeholder="Paste or type the voiceover script"
@@ -315,24 +315,30 @@ export default function Voices() {
         {testError && <div style={{ marginTop: 12, fontSize: 13, color: '#EF4444', wordBreak: 'break-word' }}>{testError}</div>}
 
         {takes.length > 0 && (
-          <div style={{ marginTop: 22 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Your takes</div>
+          <div style={{ marginTop: 22, minWidth: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>Your takes ({takes.length})</div>
+              <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12, color: '#EF4444' }}
+                      onClick={() => { if (window.confirm('Remove all takes from this page? Downloaded files are not affected.')) takes.slice().forEach(t => removeTake(t.id)) }}>
+                Clear all
+              </button>
+            </div>
             <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginBottom: 10 }}>
               Kept until you leave or refresh this page, so download the ones you want.
             </div>
-            <div style={{ display: 'grid', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
               {takes.map(t => (
-                <div key={t.id} className="card" style={{ padding: 14 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', fontSize: 13 }}>
-                    <span><b>{t.voiceName}</b> · {fmtDur(t.duration)} · {MODELS.find(m => m.id === t.model)?.label || t.model}</span>
-                    <span style={{ display: 'flex', gap: 8 }}>
-                      <a className="btn btn-primary" style={{ padding: '4px 12px', fontSize: 12 }} href={t.url} download={t.file}>Download MP3</a>
-                      <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setText(t.text)}>Reuse script</button>
-                      <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => removeTake(t.id)}>Remove</button>
-                    </span>
+                <div key={t.id} className="card" style={{ padding: 14, minWidth: 0, boxSizing: 'border-box', overflow: 'hidden' }}>
+                  <div style={{ fontSize: 13, marginBottom: 10, overflowWrap: 'anywhere' }}>
+                    <b>{t.voiceName}</b> · {fmtDur(t.duration)} · {MODELS.find(m => m.id === t.model)?.label || t.model}
                   </div>
-                  <audio controls src={t.url} style={{ width: '100%', marginTop: 10 }} />
-                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.text}</div>
+                  <audio controls src={t.url} style={{ width: '100%', display: 'block' }} />
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                    <a className="btn btn-primary" style={{ padding: '6px 14px', fontSize: 13 }} href={t.url} download={t.file}>Download MP3</a>
+                    <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => setText(t.text)}>Reuse script</button>
+                    <button className="btn btn-ghost" style={{ padding: '6px 12px', fontSize: 13, color: '#EF4444' }} onClick={() => removeTake(t.id)}>Delete</button>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)', marginTop: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.text}</div>
                 </div>
               ))}
             </div>
@@ -340,7 +346,7 @@ export default function Voices() {
         )}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 32 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 20, marginBottom: 32 }}>
         {/* Clone */}
         <div className="card" style={{ padding: 20 }}>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>Clone a voice</div>
@@ -348,9 +354,9 @@ export default function Voices() {
             Upload 1 to 5 clean recordings (MP3 or WAV, 30 seconds to 3 minutes each) of one speaker, with no music or background noise.
             Only clone a voice you own or have permission to use.
           </div>
-          <input placeholder="Voice name" value={cloneName} onChange={e => setCloneName(e.target.value)} style={{ marginBottom: 8 }} />
-          <input placeholder="Description (optional)" value={cloneDesc} onChange={e => setCloneDesc(e.target.value)} style={{ marginBottom: 8 }} />
-          <input type="file" accept="audio/*" multiple onChange={e => onCloneFiles(e.target.files)} />
+          <input placeholder="Voice name" value={cloneName} onChange={e => setCloneName(e.target.value)} style={{ marginBottom: 8, display: 'block', width: '100%', boxSizing: 'border-box' }} />
+          <input placeholder="Description (optional)" value={cloneDesc} onChange={e => setCloneDesc(e.target.value)} style={{ marginBottom: 8, display: 'block', width: '100%', boxSizing: 'border-box' }} />
+          <input type="file" style={{ width: '100%', boxSizing: 'border-box' }} accept="audio/*" multiple onChange={e => onCloneFiles(e.target.files)} />
           <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13 }}>
             <input type="checkbox" checked={cloneClean} onChange={e => setCloneClean(e.target.checked)} style={{ width: 'auto', marginTop: 3 }} />
             <span>Remove background noise first (ElevenLabs Voice Isolator)
@@ -373,7 +379,7 @@ export default function Voices() {
           <div style={{ fontSize: 13, color: 'var(--fg-muted)', marginBottom: 12 }}>
             Remove background noise from a recording, such as hiss, hum, room tone, traffic or music. Upload a file, pick a method, then download the result.
           </div>
-          <input type="file" accept="audio/*,video/mp4" onChange={e => onCleanFile(e.target.files?.[0])} />
+          <input type="file" style={{ width: '100%', boxSizing: 'border-box' }} accept="audio/*,video/mp4" onChange={e => onCleanFile(e.target.files?.[0])} />
           <div style={{ display: 'grid', gap: 8, margin: '12px 0' }}>
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }}>
               <input type="radio" name="cleanmode" checked={cleanMode === 'quick'} onChange={() => setCleanMode('quick')} style={{ width: 'auto', marginTop: 3 }} />
