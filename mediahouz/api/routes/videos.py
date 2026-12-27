@@ -192,7 +192,26 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     raise RuntimeError(f"I2V returned no video URL. Result: {result}")
 
 
-def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str) -> str:
+# Text-to-video models ignore "no people" wording (the word itself pulls people in), so empty-room scenes
+# are described positively and also send a negative prompt.
+EMPTY_SCENE_NEGATIVE = ("people, person, man, woman, child, crowd, human, face, hands, silhouette, "
+                        "figure in the background, reflection of a person, blur, distort, low quality")
+SOLO_SCENE_NEGATIVE = "crowd, extra people, group of people, people in the background, blur, distort, low quality"
+EMPTY_SCENE_STYLE = "natural daylight, realistic documentary look, true-to-life colours"
+
+
+def _is_empty_scene(text: str) -> bool:
+    return "no people" in (text or "").lower()
+
+
+def _empty_scene_prompt(text: str) -> str:
+    import re as _re
+    t = _re.sub(r",?\s*no people\b\.?", "", text, flags=_re.I).strip().rstrip(",")
+    return f"{t}, an unoccupied space, nobody present, completely still apart from the camera move"
+
+
+def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str,
+                       negative_prompt: str = "") -> str:
     """Text-to-video fallback when no reference image is available."""
     # Verified fal T2V endpoint IDs (confirmed from fal.ai docs Dec 2026)
     model_map = {
@@ -215,11 +234,20 @@ def _generate_clip_t2v(prompt: str, duration: int, aspect_ratio: str, model: str
         duration_str = "10s" if dur_val >= 8 else "5s"
     else:
         duration_str = str(min(dur_val, 15))
-    result = _fal_post(endpoint, {
+    payload = {
         "prompt": prompt,
         "duration": duration_str,
         "aspect_ratio": aspect_ratio,
-    }, timeout=360)
+    }
+    if negative_prompt and model in ("kling-v3", "kling-v2", "kling-v4"):
+        payload["negative_prompt"] = negative_prompt
+    try:
+        result = _fal_post(endpoint, payload, timeout=360)
+    except Exception:
+        if "negative_prompt" not in payload:
+            raise
+        payload.pop("negative_prompt")   # endpoint rejected the field - retry without it
+        result = _fal_post(endpoint, payload, timeout=360)
 
     video = result.get("video") or {}
     url = video.get("url") if isinstance(video, dict) else video
@@ -1000,6 +1028,18 @@ def resume_orphaned_jobs():
             _mark_failed(vid, f"Could not finish after a server restart: {exc}")
 
 
+def _is_cancelled(video_id: int) -> bool:
+    """True when the user deleted or cancelled this video while it was generating."""
+    try:
+        from sqlmodel import Session as _Sess
+        from ..db import engine as _db_engine
+        with _Sess(_db_engine) as s:
+            v = s.get(Video, video_id)
+            return v is None or v.status == "cancelled"
+    except Exception:
+        return False   # if the check itself fails, keep generating rather than killing a good job
+
+
 def _mark_failed(video_id: int, message: str):
     try:
         from sqlmodel import Session as _Sess
@@ -1291,7 +1331,7 @@ def _run_generation(
 
         # ── Lifestyle flag: scenes from lifestyle_script_writer carry scene_location ─
         # Each scene: its own Flux LoRA image + its own voiceover -> VEED Fabric talking clip
-        is_lifestyle = any("scene_location" in s for s in scenes)
+        is_lifestyle = any(bool((s.get("scene_location") or "").strip()) for s in scenes)   # a blank key must not switch lifestyle mode on
         # Vlog scenes: silent footage + voiceover on top. No lip sync, no Fabric, host may move or look away.
         is_vlog = any(bool(s.get("vlog")) for s in scenes)
 
@@ -1307,6 +1347,9 @@ def _run_generation(
 
         # ── Standard multi-scene pipeline (handles both cinematic and lifestyle) ──
         for i, scene in enumerate(scenes):
+            if _is_cancelled(video_id):   # video deleted or cancelled: stop before paying for another scene
+                _log(video_id, f"Cancelled/deleted - stopped before scene {i}; no further clips generated")
+                return
             progress = 10 + int(75 * i / len(scenes))
             _update(current_scene=i, progress=progress)
 
@@ -1343,7 +1386,15 @@ def _run_generation(
                 "busy luxury setting, well-dressed people softly out of focus far behind the person, "
             ) if (is_lifestyle and not is_vlog) else ""
             # trigger_prefix MUST come first — activates the LoRA trained face
-            full_prompt  = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {style_sfx}"
+            empty_scene = _is_empty_scene(visual_desc) and not lora_weights_url
+            if empty_scene:
+                full_prompt = f"{speed_hint}{_empty_scene_prompt(visual_desc)}, {EMPTY_SCENE_STYLE}"
+            else:
+                # No persona = no brand look: the default "Cinematic Gold" (luxury, golden hour) pulls in
+                # glamorous, off-brief people, so use a neutral look unless a persona or lifestyle script is in play.
+                scene_style = style_sfx if (lora_weights_url or is_lifestyle) else "natural light, realistic, true-to-life colours, cinematic"
+                full_prompt = f"{trigger_prefix}{lipsync_hint}{speed_hint}{char_prefix}{outfit_note}{bg_activity}{visual_desc}, {scene_style}"
+            _log(video_id, f"Scene {i} prompt sent to model ({'empty room' if empty_scene else 'with people'}): {full_prompt[:600]}")
             # Lifestyle faces need a stronger LoRA pull than the default 0.85
             img_lora_scale = 1.0 if is_lifestyle else 0.85
 
@@ -1404,7 +1455,8 @@ def _run_generation(
                         clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model,
                                                       negative_prompt=(VLOG_NEGATIVE if is_vlog else ""))
                     else:
-                        clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model)
+                        clip_url = _generate_clip_t2v(full_prompt, duration, aspect_ratio, model,
+                                                      negative_prompt=(EMPTY_SCENE_NEGATIVE if empty_scene else ("" if (lora_weights_url or is_lifestyle) else SOLO_SCENE_NEGATIVE)))
                     _download_url(clip_url, raw_video)
                     if has_audio:
                         _merge_av_cinematic(raw_video, audio_path, scene_final)
@@ -1697,6 +1749,23 @@ def start_generation(
 
     # ── Cost is billed directly by fal.ai — no internal credit deduction ────
     # Talking head is one portrait + one audio track, so it is one "scene" for cost purposes
+    # ── Only generate scenes that actually have text ───────────────────────────
+    # A scene whose prompt was deleted/emptied in the UI can still arrive here as a blank entry;
+    # sent to the video model it produces a random clip (and costs credits). Drop those.
+    def _scene_text(sc):
+        if isinstance(sc, str):
+            return sc.strip()
+        if isinstance(sc, dict):
+            return str(sc.get("visual_description") or sc.get("prompt") or sc.get("voiceover_text") or sc.get("narration") or "").strip()
+        return ""
+    _before = len(scenes)
+    scenes = [sc for sc in scenes if _scene_text(sc)]
+    scenes = [({"visual_description": sc} if isinstance(sc, str) else sc) for sc in scenes]
+    if _before != len(scenes):
+        print(f"[videos] dropped {_before - len(scenes)} blank scene(s); generating {len(scenes)}", flush=True)
+    if not scenes:
+        raise HTTPException(400, "No scene text to generate - every scene is empty.")
+
     cost = _credit_cost(body.model, 1 if body.mode == "talking_head" else len(scenes))   # display / record only
 
     # ── Create video record ───────────────────────────────────────────────────
@@ -1798,6 +1867,17 @@ def video_log(video_id: int, user: User = Depends(get_current_user), session: Se
         return {"log": "No log file found — video may not have started yet."}
     lines = log_path.read_text().splitlines()
     return {"log": "\n".join(lines[-200:])}
+
+
+@router.post("/{video_id}/cancel")
+def cancel_video(video_id: int, user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    video = session.get(Video, video_id)
+    if not video or video.user_id != user.id:
+        raise HTTPException(404, "Video not found")
+    if video.status == "generating":
+        video.status, video.error, video.finished_at = "cancelled", "Cancelled by user", datetime.utcnow()
+        session.add(video); session.commit()
+    return {"cancelled": video_id, "status": video.status}
 
 
 @router.delete("/{video_id}")
