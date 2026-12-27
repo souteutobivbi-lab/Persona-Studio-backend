@@ -63,6 +63,30 @@ function parseImportedScenes(text, suffix) {
   })
 }
 
+// Shrinks a picture in the browser (max 1280 px, JPEG) so the upload stays small.
+function fileToDataUrl(file, maxSide = 1280) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Could not read the picture'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('That file is not a picture'))
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(img.width * scale)
+        canvas.height = Math.round(img.height * scale)
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+        resolve(canvas.toDataURL('image/jpeg', 0.9))
+      }
+      img.src = reader.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+const MAX_REFERENCE_IMAGES = 7
+
 export default function Create() {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -115,6 +139,11 @@ export default function Create() {
   const [importSuffix, setImportSuffix] = useState('')
   const [showImport, setShowImport]     = useState(false)
   const [cinematicVoiceId, setCinematicVoiceId]     = useState('')
+
+  // Reference pictures (keep a character looking the same in every scene)
+  const [refImages, setRefImages]       = useState([])   // [{ url, preview, name }]
+  const [refUploading, setRefUploading] = useState(false)
+  const [refError, setRefError]         = useState('')
 
   const [personas, setPersonas]       = useState([])
   const [skillSheets, setSkillSheets] = useState([])
@@ -205,6 +234,36 @@ export default function Create() {
   const settingsStep = isTalkingHead ? 4 : 2
   const generatingStep = isTalkingHead ? 5 : 3
 
+  async function handleRefFiles(fileList) {
+    const files = Array.from(fileList || []).slice(0, MAX_REFERENCE_IMAGES - refImages.length)
+    if (!files.length) return
+    setRefUploading(true)
+    setRefError('')
+    try {
+      const added = []
+      for (const f of files) {
+        const dataUrl = await fileToDataUrl(f)
+        const token = (() => { try { return localStorage.getItem('mh_token') } catch { return null } })()
+        const res = await fetch(`${import.meta.env.VITE_API_URL || ''}/api/videos/reference-image`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ image_base64: dataUrl, filename: f.name }),
+        })
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}))
+          throw new Error(err.detail || `Upload failed (HTTP ${res.status})`)
+        }
+        const data = await res.json()
+        added.push({ url: data.url, preview: dataUrl, name: f.name })
+      }
+      setRefImages(prev => [...prev, ...added])
+    } catch (e) {
+      setRefError(e.message)
+    } finally {
+      setRefUploading(false)
+    }
+  }
+
   async function handleCreate() {
     setGenerating(true)
     setError('')
@@ -234,6 +293,9 @@ export default function Create() {
         wardrobe:   isTalkingHead ? (wardrobe || undefined) : undefined,
         background: isTalkingHead ? (background || undefined) : undefined,
         lipsync_quality: isTalkingHead ? lipsyncQuality : undefined,
+        // Reference pictures: one = start every scene from it; two or more = use them together
+        reference_image_url:  (!isTalkingHead && refImages.length === 1) ? refImages[0].url : undefined,
+        reference_image_urls: (!isTalkingHead && refImages.length >= 2) ? refImages.map(r => r.url) : undefined,
       })
       setVideoId(res.video_id)
     } catch (e) {
@@ -1062,6 +1124,49 @@ export default function Create() {
                 <button key={r} className={['filter-chip', aspectRatio === r && 'active'].filter(Boolean).join(' ')} onClick={() => setAR(r)}>{r}</button>
               ))}
             </div>
+          </div>
+
+          {/* ── Reference pictures ── */}
+          <div className="form-group">
+            <label>
+              Reference pictures
+              <span style={{ fontWeight:400, color:'var(--fg-muted)' }}> (optional — keeps your characters looking the same)</span>
+            </label>
+            <label className="btn btn-ghost" style={{ cursor: refUploading ? 'default' : 'pointer', fontSize:13, padding:'6px 14px', display:'inline-block', opacity: refImages.length >= MAX_REFERENCE_IMAGES ? 0.5 : 1 }}>
+              {refUploading ? 'Uploading…' : '🖼 Upload reference picture(s)'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                disabled={refUploading || refImages.length >= MAX_REFERENCE_IMAGES}
+                onChange={e => { handleRefFiles(e.target.files); e.target.value = '' }}
+              />
+            </label>
+            {refImages.length > 0 && (
+              <div style={{ display:'flex', gap:10, flexWrap:'wrap', marginTop:10 }}>
+                {refImages.map((r, i) => (
+                  <div key={r.url} style={{ position:'relative' }}>
+                    <img src={r.preview} alt={r.name} style={{ width:72, height:96, objectFit:'cover', borderRadius:8, border:'1px solid var(--border)' }} />
+                    <button
+                      type="button"
+                      onClick={() => setRefImages(prev => prev.filter((_, j) => j !== i))}
+                      style={{ position:'absolute', top:-6, right:-6, width:20, height:20, borderRadius:100, border:'none', background:'#DC2626', color:'#fff', fontSize:12, lineHeight:'20px', cursor:'pointer', padding:0 }}
+                      aria-label="Remove picture"
+                    >✕</button>
+                    <div style={{ fontSize:11, color:'var(--fg-muted)', textAlign:'center', marginTop:2 }}>
+                      {refImages.length > 1 ? `@Image${i + 1}` : 'Start picture'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ fontSize:12, color:'var(--fg-muted)', marginTop:6 }}>
+              {refImages.length === 0 && 'One picture: every scene starts from it (normal price). Two or more (for example a cat and a dog): they are used together in every scene, which costs more per second.'}
+              {refImages.length === 1 && 'Every scene will start from this picture, at the normal price.'}
+              {refImages.length >= 2 && 'These pictures are used together in every scene. This uses a different, pricier model (about $0.11 per second).'}
+            </div>
+            {refError && <div className="create-error" style={{ marginTop:8 }}>{refError}</div>}
           </div>
 
           {/* ── Cinematic voiceover toggle ── */}
