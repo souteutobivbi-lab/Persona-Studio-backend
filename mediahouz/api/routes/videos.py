@@ -192,6 +192,24 @@ def _generate_clip_i2v(image_url: str, prompt: str, duration: int, aspect_ratio:
     raise RuntimeError(f"I2V returned no video URL. Result: {result}")
 
 
+def _generate_clip_multiref(image_urls: list, prompt: str, duration: int, aspect_ratio: str) -> str:
+    """Several reference pictures (e.g. a cat AND a dog) -> one clip, via Kling Omni Pro reference-to-video.
+    Pictures are referred to in the prompt as @Image1, @Image2, ... in the order given."""
+    urls = [u for u in image_urls if u][:7]
+    tags = ", ".join(f"@Image{n + 1}" for n in range(len(urls)))
+    full = f"The characters and setting shown in {tags} must look exactly like the reference pictures. {prompt}"
+    ar = aspect_ratio if aspect_ratio in ("16:9", "9:16", "1:1") else "9:16"
+    dur = str(min(max(int(duration), 3), 10))
+    payload = {"prompt": full[:2500], "image_urls": urls, "duration": dur, "aspect_ratio": ar}
+    _ledger_add("i2v_clips")
+    result = _fal_post("fal-ai/kling-video/omni/pro/reference-to-video", payload, timeout=420)
+    video = result.get("video") or {}
+    url = video.get("url") if isinstance(video, dict) else video
+    if url:
+        return url
+    raise RuntimeError(f"multi-reference clip returned no video: {str(result)[:300]}")
+
+
 # Text-to-video models ignore "no people" wording (the word itself pulls people in), so empty-room scenes
 # are described positively and also send a negative prompt.
 EMPTY_SCENE_NEGATIVE = ("people, person, man, woman, child, crowd, human, face, hands, silhouette, "
@@ -1398,7 +1416,17 @@ def _run_generation(
             # Lifestyle faces need a stronger LoRA pull than the default 0.85
             img_lora_scale = 1.0 if is_lifestyle else 0.85
 
-            if lora_weights_url:
+            ref_url = (scene.get("reference_image_url") or "").strip() if isinstance(scene, dict) else ""
+            multi_refs = [u for u in (scene.get("reference_image_urls") or []) if isinstance(u, str) and u.strip()] if isinstance(scene, dict) else []
+            if multi_refs and len(multi_refs) < 2:
+                ref_url, multi_refs = multi_refs[0], []   # one picture: normal image-to-video
+            if len(multi_refs) >= 2:
+                scene_img_url = None
+                _log(video_id, f"Scene {i} uses {len(multi_refs)} reference images (multi-reference clip)")
+            elif ref_url:
+                scene_img_url = ref_url   # user-supplied reference picture: animate it instead of generating a face
+                _log(video_id, f"Scene {i} uses the supplied reference image")
+            elif lora_weights_url:
                 try:
                     scene_img_url = _generate_scene_image_lora(lora_weights_url, full_prompt, aspect_ratio, img_lora_scale)
                     _log(video_id, f"Scene {i} LoRA image OK")
@@ -1430,12 +1458,12 @@ def _run_generation(
 
             _log(video_id, f"Scene {i} LoRA image URL: {scene_img_url}")
 
-            if is_lifestyle:
+            if True:   # every scene is generated here (clip from image or text); Fabric lip-sync only when is_lifestyle
                 # ── Lifestyle: this scene's own LoRA image + this scene's voiceover -> VEED Fabric ──
                 # Fabric animates the LoRA image itself, so the face IS the LoRA face, and the mouth
                 # is generated from the audio. The clip is exactly as long as the voiceover.
                 scene_done = False
-                if scene_img_url and has_audio and not is_vlog:
+                if is_lifestyle and scene_img_url and has_audio and not is_vlog:
                     try:
                         audio_public_url = _upload_audio_to_r2(audio_path, video_id)
                         if not audio_public_url:
@@ -1451,7 +1479,9 @@ def _run_generation(
 
                 if not scene_done:
                     # Fallback: animate with the selected video model, lay the audio over it (no lip sync)
-                    if scene_img_url:
+                    if len(multi_refs) >= 2:
+                        clip_url = _generate_clip_multiref(multi_refs, visual_desc or full_prompt, duration, aspect_ratio)
+                    elif scene_img_url:
                         clip_url = _generate_clip_i2v(scene_img_url, full_prompt, duration, aspect_ratio, model,
                                                       negative_prompt=(VLOG_NEGATIVE if is_vlog else ""))
                     else:
@@ -1560,6 +1590,38 @@ class GenerateRequest(BaseModel):
     voiceover_enabled:    bool           = True   # cinematic: generate TTS narration per scene
     num_scenes:           int            = 4       # lifestyle: how many scenes to generate (2-6)
     lipsync_quality:      Optional[str]  = None    # talking head: "premium" (VEED Fabric) or "standard" (Kling Avatar, cheaper)
+    reference_image_url:  Optional[str]  = None    # picture every scene starts from (keeps a character consistent)
+    reference_image_urls: Optional[list] = None    # 2+ pictures (e.g. cat and dog): used together in every scene
+
+
+class ReferenceImageUpload(BaseModel):
+    image_base64: str            # raw base64 or a data: URL
+    filename: Optional[str] = "reference.png"
+
+
+@router.post("/reference-image")
+def upload_reference_image(body: ReferenceImageUpload, user: User = Depends(get_current_user)):
+    """Store a reference picture and return a public URL to send as reference_image_url."""
+    import base64, io, uuid
+    raw = body.image_base64.split(",", 1)[1] if body.image_base64.startswith("data:") else body.image_base64
+    try:
+        data = base64.b64decode(raw, validate=False)
+    except Exception:
+        raise HTTPException(400, "Could not read the image")
+    if not data or len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "Image must be under 8 MB")
+    tmp_dir = OUTPUT_DIR / "reference_images"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    path = tmp_dir / f"ref_{user.id}_{uuid.uuid4().hex[:10]}.jpg"
+    try:
+        from PIL import Image as _Img   # the upload helper labels files as JPEG, so convert to match
+        _Img.open(io.BytesIO(data)).convert("RGB").save(path, "JPEG", quality=92)
+    except Exception:
+        path.write_bytes(data)
+    url = _upload_image_to_r2(path, f"reference/{user.id}/{path.name}")
+    if not url:
+        raise HTTPException(500, "Image storage is not configured")
+    return {"url": url}
 
 
 @router.post("")
@@ -1758,9 +1820,23 @@ def start_generation(
         if isinstance(sc, dict):
             return str(sc.get("visual_description") or sc.get("prompt") or sc.get("voiceover_text") or sc.get("narration") or "").strip()
         return ""
+    if body.reference_image_url:
+        for _sc in scenes:
+            if isinstance(_sc, dict):
+                _sc.setdefault("reference_image_url", body.reference_image_url)
+    if body.reference_image_urls:
+        for _sc in scenes:
+            if isinstance(_sc, dict):
+                _sc.setdefault("reference_image_urls", list(body.reference_image_urls))
     _before = len(scenes)
     scenes = [sc for sc in scenes if _scene_text(sc)]
     scenes = [({"visual_description": sc} if isinstance(sc, str) else sc) for sc in scenes]
+    if body.reference_image_url:
+        for _sc in scenes:
+            _sc.setdefault("reference_image_url", body.reference_image_url)
+    if body.reference_image_urls:
+        for _sc in scenes:
+            _sc.setdefault("reference_image_urls", list(body.reference_image_urls))
     if _before != len(scenes):
         print(f"[videos] dropped {_before - len(scenes)} blank scene(s); generating {len(scenes)}", flush=True)
     if not scenes:
