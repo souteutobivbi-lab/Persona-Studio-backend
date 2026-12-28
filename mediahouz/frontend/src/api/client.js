@@ -162,6 +162,14 @@ export async function uploadCharacterImages(personaId, files) {
   return data
 }
 
+export async function aiGenerateFaces(payload) {
+  return post('/api/personas/ai/faces', payload)
+}
+
+export async function startAiTrainingSet(personaId, payload) {
+  return post(`/api/personas/${personaId}/ai/training-set`, payload)
+}
+
 export async function getCharacterSheetStatus(personaId) {
   return get(`/api/personas/${personaId}/character-sheet-status`)
 }

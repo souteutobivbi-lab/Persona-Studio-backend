@@ -102,6 +102,7 @@ class PersonaCreate(BaseModel):
     signature_situations: list[str] = []
     recurring_prop:     str = ""
     avatar_color:       str = "linear-gradient(135deg,#9b59b6,#6c3483)"
+    character_description: str = ""   # e.g. "a man" / "a Black woman in her 30s" - sent with every image prompt
 
 
 class PersonaUpdate(BaseModel):
@@ -114,6 +115,7 @@ class PersonaUpdate(BaseModel):
     elevenlabs_voice_id: Optional[str] = None
     signature_situations: Optional[list[str]] = None
     recurring_prop:     Optional[str] = None
+    character_description: Optional[str] = None
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -132,6 +134,7 @@ def create_persona(body: PersonaCreate, user: User = Depends(get_current_user), 
         signature_situations=json.dumps(body.signature_situations),
         recurring_prop=body.recurring_prop,
         avatar_color=body.avatar_color,
+        character_description=(body.character_description or "").strip()[:300],
     )
     session.add(p); session.commit(); session.refresh(p)
     return _fmt(p)
@@ -569,6 +572,7 @@ def _fmt(p: Persona) -> dict:
         "lora_training_status": getattr(p, "lora_training_status", "none"),
         "lora_training_id":    getattr(p, "lora_training_id", ""),
         "lora_trigger_word":   getattr(p, "lora_trigger_word", "") or "",
+        "character_description": getattr(p, "character_description", "") or "",
         "signature_situations": p.signature_situations if isinstance(p.signature_situations, list) else json.loads(p.signature_situations or "[]"),
         "recurring_prop":      p.recurring_prop,
         "avatar_color":        p.avatar_color,
@@ -683,6 +687,8 @@ def start_lora_training(
         raise HTTPException(503, "FAL_KEY not configured")
     if p.lora_training_status == "training":
         raise HTTPException(409, "Training already running")
+    if p.character_sheet_status == "generating":
+        raise HTTPException(409, "Training images are still being generated")
 
     slug = _slugify(p.name).replace("-", "_") or "persona"
     trigger_word = f"{slug}_{uuid.uuid4().hex[:4]}"
@@ -705,6 +711,182 @@ def start_lora_training(
         "trigger_word": trigger_word,
         "message":      "Training started - takes ~10-20 min. Poll /train-lora/status every 60s.",
     }
+
+
+# ── AI-generated persona: faces + training images ─────────────────────────────
+# Flow: /ai/faces (4 candidate faces) -> user picks one -> /{pid}/ai/training-set
+# (about 20 varied images of that same person via Flux Kontext) -> Train LoRA.
+
+AI_GENDERS = {"man": "his", "woman": "her"}
+AI_AGES    = ("20s", "30s", "40s", "50s", "60s")
+
+# (prompt, aspect ratio) - varied outfit, place, angle and expression; face/hair/skin kept by Kontext
+AI_VARIATIONS = [
+    ("close-up portrait, smiling warmly, outdoors in a green park, wearing a red t-shirt, daylight", "3:4"),
+    ("waist-up shot, standing in a bright modern office, wearing a navy suit with a white shirt and tie", "3:4"),
+    ("close-up portrait, neutral calm expression, plain light grey studio background, wearing a plain white t-shirt", "3:4"),
+    ("full body shot, walking down a sunny city street, wearing a casual grey hoodie and jeans", "2:3"),
+    ("medium shot, sitting at a cafe table holding a coffee cup, laughing, wearing a beige knit jumper", "3:4"),
+    ("close-up portrait, three-quarter view looking slightly left, soft evening light, wearing a dark green shirt", "3:4"),
+    ("waist-up shot, standing in a modern kitchen at home, wearing a blue denim shirt, relaxed smile", "3:4"),
+    ("close-up selfie style photo, slight smile, in a parked car, wearing a black jacket", "3:4"),
+    ("waist-up shot, outdoors on a beach at golden hour, wearing a white linen shirt", "3:4"),
+    ("full body shot, standing in a living room, wearing a smart casual blazer and trousers", "2:3"),
+    ("close-up portrait, serious confident expression, dark moody background, wearing a black turtleneck", "3:4"),
+    ("medium shot, at a gym, wearing a sports t-shirt, slightly sweaty, natural light", "3:4"),
+    ("waist-up shot, in a busy street market, wearing a yellow jacket, candid smile", "3:4"),
+    ("close-up portrait, three-quarter view looking slightly right, overcast daylight, wearing a burgundy sweater", "3:4"),
+    ("medium shot, at a desk with a laptop, wearing a light blue shirt, looking at the camera", "3:4"),
+    ("full body shot, hiking on a countryside path, wearing outdoor clothes and a backpack", "2:3"),
+    ("waist-up shot, in a restaurant, warm lighting, wearing a dark shirt, relaxed expression", "3:4"),
+    ("close-up portrait, laughing naturally, bright window light indoors, wearing a striped top", "3:4"),
+    ("waist-up shot, standing in front of a brick wall, wearing a leather jacket", "3:4"),
+    ("medium shot, in a supermarket aisle, wearing a casual polo shirt, candid", "3:4"),
+    ("close-up portrait, looking down slightly then up at the camera, soft light, wearing an olive green jacket", "3:4"),
+    ("waist-up shot, in a train station, wearing a long grey coat and scarf", "3:4"),
+    ("medium shot, at a garden barbecue, wearing a short-sleeve shirt, smiling", "3:4"),
+    ("close-up portrait, relaxed smile, sunset light on the face, wearing a plain navy t-shirt", "3:4"),
+]
+
+
+class AiFaceRequest(BaseModel):
+    gender:    str = "man"        # man | woman
+    age:       str = "30s"
+    ethnicity: str = ""           # free text, e.g. "Black", "South Asian"
+    extra:     str = ""           # free text, e.g. "short beard, shaved head"
+
+
+class AiTrainingSetRequest(BaseModel):
+    face_url:    str
+    description: str = ""
+    count:       int = 20
+
+
+def _ai_description(b: AiFaceRequest) -> str:
+    gender = b.gender.strip().lower()
+    if gender not in AI_GENDERS:
+        raise HTTPException(400, "gender must be man or woman")
+    age = b.age.strip().lower()
+    if age not in AI_AGES:
+        raise HTTPException(400, "age must be one of " + ", ".join(AI_AGES))
+    eth   = re.sub(r"[,\n]", " ", b.ethnicity).strip()[:40]
+    extra = re.sub(r"\s+", " ", b.extra).strip()[:100]
+    base  = f"a {eth + ' ' if eth else ''}{gender} in {AI_GENDERS[gender]} {age}"
+    return f"{base}, {extra}" if extra else base
+
+
+def _fal_host_ok(url: str) -> bool:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    h = (u.hostname or "").lower()
+    return u.scheme == "https" and (h.endswith("fal.media") or h.endswith(".fal.ai") or h == "fal.ai")
+
+
+@router.post("/ai/faces")
+def ai_faces(body: AiFaceRequest, user: User = Depends(get_current_user)):
+    """Generate 4 candidate faces from a short description (plain Flux, no LoRA). About $0.10."""
+    if not os.getenv("FAL_KEY"):
+        raise HTTPException(503, "FAL_KEY not configured")
+    import fal_client as _fal
+    desc = _ai_description(body)
+    prompt = (f"close-up portrait photo of {desc}, looking straight at the camera, natural soft window light, "
+              "plain neutral background, sharp focus, realistic skin texture, shot on a 50mm lens, photorealistic")
+    try:
+        res = _fal.subscribe("fal-ai/flux/dev", arguments={
+            "prompt": prompt, "image_size": "portrait_4_3", "num_images": 4,
+            "num_inference_steps": 28, "guidance_scale": 3.5, "enable_safety_checker": True,
+        })
+    except Exception as e:
+        raise HTTPException(502, f"Face generation failed: {str(e)[:200]}")
+    urls = [i.get("url") for i in (res.get("images") or []) if i.get("url")]
+    if not urls:
+        raise HTTPException(502, "No faces came back, try again")
+    return {"description": desc, "urls": urls}
+
+
+def _run_ai_training_set(persona_id: int, face_url: str, count: int):
+    """Background: make `count` varied images of the chosen face and store them as the persona's photos."""
+    import fal_client as _fal
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from sqlmodel import Session as _Sess
+    from ..db import engine
+
+    lock = threading.Lock()
+    urls: list = []
+
+    def _update(**kwargs):
+        with lock, _Sess(engine) as s:
+            p = s.get(Persona, persona_id)
+            if p:
+                for k, v in kwargs.items():
+                    setattr(p, k, v)
+                s.add(p); s.commit()
+
+    def _store(img_url: str, name: str) -> str:
+        data = httpx.get(img_url, timeout=60, follow_redirects=True).content
+        return _upload_image_to_r2(data, name, persona_id) or img_url
+
+    def _one(idx: int, prompt: str, ratio: str) -> str:
+        full = ("Keep the exact same person: same face, skin tone, hair and facial hair. "
+                f"{prompt}. Photorealistic photo, natural lighting, sharp focus.")
+        last = None
+        for _ in range(2):
+            try:
+                res = _fal.subscribe("fal-ai/flux-pro/kontext", arguments={
+                    "prompt": full, "image_url": face_url, "aspect_ratio": ratio,
+                    "guidance_scale": 3.5, "num_images": 1, "output_format": "jpeg", "safety_tolerance": "2",
+                })
+                out = (res.get("images") or [{}])[0].get("url")
+                if out:
+                    return _store(out, f"ai_{idx:02d}.jpg")
+            except Exception as e:
+                last = e
+        raise RuntimeError(f"image {idx} failed: {last}")
+
+    try:
+        urls.append(_store(face_url, "ai_face.jpg"))
+        _update(ref_image_urls=list(urls))
+        jobs = AI_VARIATIONS[:count]
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(_one, i, pr, ar) for i, (pr, ar) in enumerate(jobs)]
+            for f in as_completed(futs):
+                try:
+                    urls.append(f.result())
+                    _update(ref_image_urls=list(urls))
+                except Exception as e:
+                    print(f"[ai-set] persona {persona_id}: {e}")
+        ok = len(urls) >= MIN_TRAIN_IMAGES
+        _update(ref_image_urls=list(urls), character_sheet_status="ready" if ok else "failed")
+    except Exception as e:
+        print(f"[ai-set] persona {persona_id} failed: {e}")
+        _update(character_sheet_status="failed")
+
+
+@router.post("/{pid}/ai/training-set")
+def ai_training_set(
+    pid: int, body: AiTrainingSetRequest,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    """Make ~20 varied images of the chosen face (Flux Kontext, about $0.04 each) to train the LoRA on."""
+    p = session.get(Persona, pid)
+    if not p or p.user_id != user.id:
+        raise HTTPException(404, "Persona not found")
+    if not os.getenv("FAL_KEY"):
+        raise HTTPException(503, "FAL_KEY not configured")
+    if not _fal_host_ok(body.face_url):
+        raise HTTPException(400, "face_url must be an image from /ai/faces")
+    if p.character_sheet_status == "generating":
+        raise HTTPException(409, "Images are already being generated")
+    count = max(MIN_TRAIN_IMAGES + 2, min(body.count, len(AI_VARIATIONS)))
+    if body.description.strip():
+        p.character_description = body.description.strip()[:300]
+    p.character_sheet_status = "generating"
+    p.ref_image_urls = []
+    session.add(p); session.commit()
+    threading.Thread(target=_run_ai_training_set, args=(pid, body.face_url, count), daemon=True).start()
+    return {"status": "generating", "count": count + 1,
+            "message": "Generating training images, about 5 minutes. Poll /character-sheet-status."}
 
 
 @router.get("/{pid}/train-lora/status")
