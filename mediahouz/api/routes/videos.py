@@ -1790,11 +1790,9 @@ def start_generation(
                 lora_weights_url = persona.lora_weights_url
             if getattr(persona, "lora_trigger_word", None):
                 lora_trigger_word = persona.lora_trigger_word
-            elif lora_weights_url:
-                # Fallback for personas trained before trigger_word was stored:
-                # derive from the model slug — "owner/john-doe-lora:version" → "john_doe_lora"
-                slug_part = lora_weights_url.split("/")[-1].split(":")[0]
-                lora_trigger_word = slug_part.replace("-", "_")
+            # No stored trigger word: send none. (Deriving it from the weights file name put
+            # junk like "..._soute_v1.safetensors" into every prompt.) Tests show the LoRA
+            # still applies, because the character description does the work.
             if getattr(persona, "character_description", None):
                 character_description = persona.character_description
             if getattr(persona, "elevenlabs_voice_id", None):

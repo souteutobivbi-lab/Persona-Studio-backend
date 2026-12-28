@@ -44,6 +44,9 @@ CURATED_VOICES = [
     {"voice_id": "nPczCjzI2devNBz1zQrb", "name": "Brian",    "accent": "American",      "gender": "Male",   "description": "Deep, natural"},
 ]
 
+MAX_REF_IMAGES = 25
+MIN_TRAIN_IMAGES = 10   # fewer photos = the LoRA copies clothes/hair instead of the face
+
 # ── Replicate LoRA training ───────────────────────────────────────────────────
 REPLICATE_API_TOKEN  = os.getenv("REPLICATE_API_TOKEN", "")
 REPLICATE_OWNER      = os.getenv("REPLICATE_OWNER", "")  # your Replicate username/org
@@ -141,12 +144,12 @@ async def upload_character_images(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    """Upload 2–5 reference images for a persona's AI Influencer character sheet."""
+    """Upload 2–25 reference images for a persona (15–25 varied photos train the best LoRA)."""
     p = session.get(Persona, pid)
     if not p or p.user_id != user.id:
         raise HTTPException(404, "Persona not found")
-    if len(files) < 2 or len(files) > 5:
-        raise HTTPException(400, "Upload 2 to 5 reference images")
+    if len(files) < 2 or len(files) > MAX_REF_IMAGES:
+        raise HTTPException(400, f"Upload 2 to {MAX_REF_IMAGES} reference images")
 
     urls = []
     for f in files:
@@ -565,6 +568,7 @@ def _fmt(p: Persona) -> dict:
         "elevenlabs_voice_id": getattr(p, "elevenlabs_voice_id", ""),
         "lora_training_status": getattr(p, "lora_training_status", "none"),
         "lora_training_id":    getattr(p, "lora_training_id", ""),
+        "lora_trigger_word":   getattr(p, "lora_trigger_word", "") or "",
         "signature_situations": p.signature_situations if isinstance(p.signature_situations, list) else json.loads(p.signature_situations or "[]"),
         "recurring_prop":      p.recurring_prop,
         "avatar_color":        p.avatar_color,
@@ -583,10 +587,10 @@ def _slugify(text: str) -> str:
     return re.sub(r"[^a-z0-9-]", "-", text.lower()).strip("-")
 
 
-def _run_lora_training(persona_id: int, ref_urls: list, destination: str, trigger_word: str):
-    """Background: zip ref images → upload to R2 → start Replicate training → poll → update persona."""
-    import io, zipfile, time
-    import replicate as _rep
+def _run_lora_training(persona_id: int, ref_urls: list, trigger_word: str, subject: str):
+    """Background: zip photos with captions -> train on fal (same host that generates) -> store weights permanently."""
+    import io, zipfile, tempfile
+    import fal_client as _fal
     from sqlmodel import Session as _Sess
     from ..db import engine
 
@@ -599,57 +603,65 @@ def _run_lora_training(persona_id: int, ref_urls: list, destination: str, trigge
                 s.add(p); s.commit()
 
     try:
-        # 1. Download and zip reference images
+        # 1. Download photos and write one caption per photo: "<trigger>, <who>"
+        #    Keep captions short and free of clothing/background words so the LoRA learns the face.
+        caption = f"{trigger_word}, {subject}"
         buf = io.BytesIO()
+        n = 0
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for i, url in enumerate(ref_urls):
                 try:
                     r = httpx.get(url, timeout=30, follow_redirects=True)
                     r.raise_for_status()
-                    ext = url.rsplit(".", 1)[-1].split("?")[0][:4] or "jpg"
+                    ext = url.rsplit(".", 1)[-1].split("?")[0][:4].lower()
+                    if ext not in ("jpg", "jpeg", "png", "webp"):
+                        ext = "jpg"
                     zf.writestr(f"image_{i:02d}.{ext}", r.content)
+                    zf.writestr(f"image_{i:02d}.txt", caption)
+                    n += 1
                 except Exception:
                     pass
-        buf.seek(0)
+        if n < MIN_TRAIN_IMAGES:
+            raise ValueError(f"only {n} photos could be downloaded")
 
-        # 2. Upload zip to R2
-        zip_key = f"personas/{persona_id}/training.zip"
-        client = _r2_client()
-        client.put_object(
-            Bucket=R2_BUCKET_NAME, Key=zip_key,
-            Body=buf.getvalue(), ContentType="application/zip",
-        )
-        zip_url = (
-            f"{R2_PUBLIC_URL.rstrip('/')}/{zip_key}"
-            if R2_PUBLIC_URL
-            else f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/{zip_key}"
-        )
+        # 2. Upload zip to fal and train
+        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+            tf.write(buf.getvalue()); zip_path = tf.name
+        zip_url = _fal.upload_file(zip_path)
+        os.unlink(zip_path)
 
-        # 3. Start Replicate training
-        os.environ.setdefault("REPLICATE_API_TOKEN", REPLICATE_API_TOKEN)
-        training = _rep.trainings.create(
-            version=FLUX_TRAINER_VERSION,
-            input={"input_images": zip_url, "steps": 1000, "trigger_word": trigger_word},
-            destination=destination,
-        )
-        _update(lora_training_id=training.id, lora_training_status="training")
+        _update(lora_training_status="training")
+        result = _fal.subscribe("fal-ai/flux-lora-fast-training", arguments={
+            "images_data_url":      zip_url,
+            "trigger_word":         trigger_word,
+            "steps":                1000,
+            "learning_rate":        4e-4,
+            "batch_size":           1,
+            "resolution":           "512,768,1024",
+            "caption_dropout_rate": 0.05,
+            "is_style":             False,
+        })
+        lora_file = result.get("diffusers_lora_file") or {}
+        lora_url  = lora_file.get("url") if isinstance(lora_file, dict) else lora_file
+        if not lora_url:
+            raise ValueError(f"training returned no weights: {result}")
 
-        # 4. Poll — max 45 min
-        for _ in range(90):
-            time.sleep(30)
-            training.reload()
-            if training.status in ("succeeded", "failed", "canceled"):
-                break
+        # 3. Keep a permanent copy in R2 so the LoRA never depends on a fal link
+        final_url = lora_url
+        try:
+            data = httpx.get(lora_url, timeout=120, follow_redirects=True).content
+            key = f"personas/{persona_id}/{trigger_word}.safetensors"
+            _r2_client().put_object(Bucket=R2_BUCKET_NAME, Key=key, Body=data,
+                                    ContentType="application/octet-stream")
+            if R2_PUBLIC_URL:
+                final_url = f"{R2_PUBLIC_URL.rstrip('/')}/{key}"
+        except Exception:
+            pass  # fall back to the fal URL
 
-        if training.status == "succeeded":
-            out = training.output or {}
-            version = out.get("version", "") if isinstance(out, dict) else ""
-            weights = f"{destination}:{version}" if version else destination
-            _update(lora_weights_url=weights, lora_training_status="ready")
-        else:
-            _update(lora_training_status="failed")
+        _update(lora_weights_url=final_url, lora_trigger_word=trigger_word, lora_training_status="ready")
 
-    except Exception:
+    except Exception as e:
+        print(f"[lora-train] persona {persona_id} failed: {e}")
         _update(lora_training_status="failed")
 
 
@@ -659,40 +671,39 @@ def start_lora_training(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ):
-    """Kick off a Replicate Flux Dev LoRA training job from this persona's reference images."""
+    """Train a Flux LoRA on fal from this persona's reference photos (same host that generates images)."""
     p = session.get(Persona, pid)
     if not p or p.user_id != user.id:
         raise HTTPException(404, "Persona not found")
 
     ref_urls = p.ref_image_urls if isinstance(p.ref_image_urls, list) else json.loads(p.ref_image_urls or "[]")
-    if len(ref_urls) < 2:
-        raise HTTPException(400, "Upload at least 2 reference images before training")
-    if not REPLICATE_API_TOKEN:
-        raise HTTPException(503, "REPLICATE_API_TOKEN not configured")
-    if not REPLICATE_OWNER:
-        raise HTTPException(503, "REPLICATE_OWNER not set — add it to Railway env vars")
+    if len(ref_urls) < MIN_TRAIN_IMAGES:
+        raise HTTPException(400, f"Upload at least {MIN_TRAIN_IMAGES} photos (15-25 varied ones is best) before training")
+    if not os.getenv("FAL_KEY"):
+        raise HTTPException(503, "FAL_KEY not configured")
+    if p.lora_training_status == "training":
+        raise HTTPException(409, "Training already running")
 
-    slug = _slugify(p.name)
-    destination  = f"{REPLICATE_OWNER}/{slug}-lora"
-    trigger_word = slug.replace("-", "_")
+    slug = _slugify(p.name).replace("-", "_") or "persona"
+    trigger_word = f"{slug}_{uuid.uuid4().hex[:4]}"
+    # Same words the video pipeline sends as the character description, so training and generation match
+    subject = (getattr(p, "character_description", "") or "").split(",")[0].strip()[:80] or "a person"
 
     p.lora_training_status = "training"
     p.lora_weights_url     = ""
-    p.lora_trigger_word    = trigger_word
     p.lora_trigger_word    = trigger_word
     session.add(p); session.commit()
 
     threading.Thread(
         target=_run_lora_training,
-        args=(pid, ref_urls, destination, trigger_word),
+        args=(pid, ref_urls, trigger_word, subject),
         daemon=True,
     ).start()
 
     return {
         "status":       "training",
-        "destination":  destination,
         "trigger_word": trigger_word,
-        "message":      "Training started — takes ~15–30 min. Poll /train-lora/status every 60s.",
+        "message":      "Training started - takes ~10-20 min. Poll /train-lora/status every 60s.",
     }
 
 
@@ -709,6 +720,7 @@ def lora_training_status(
         "lora_training_status": getattr(p, "lora_training_status", "none"),
         "lora_training_id":     getattr(p, "lora_training_id", ""),
         "lora_weights_url":     getattr(p, "lora_weights_url", ""),
+        "lora_trigger_word":    getattr(p, "lora_trigger_word", "") or "",
     }
 
 

@@ -140,7 +140,7 @@ export default function Personas() {
     const files = Array.from(e.target.files || [])
     if (!files.length) return
     refPreviews.forEach(URL.revokeObjectURL)
-    const limited = files.slice(0, 5)
+    const limited = files.slice(0, 25)
     setRefFiles(limited)
     setRefPreviews(limited.map(f => URL.createObjectURL(f)))
   }
@@ -210,7 +210,7 @@ export default function Personas() {
     const pid = uploadTargetId
     setCardUploadState(s => ({ ...s, [pid]: 'uploading' }))
     try {
-      await uploadCharacterImages(pid, files.slice(0, 5))
+      await uploadCharacterImages(pid, files.slice(0, 25))
       setCardUploadState(s => ({ ...s, [pid]: 'done' }))
       // Reload personas + blob URLs
       await fetchPersonas()
@@ -255,7 +255,7 @@ export default function Personas() {
         <div className="persona-grid">
           {personas.map(p => {
             const ts = trainingStatus[p.persona_id] || p.lora_training_status || 'none'
-            const hasRefs = p.ref_image_urls?.length >= 2
+            const hasRefs = p.ref_image_urls?.length >= 10
             const hasWeights = !!p.lora_weights_url
             const cardState = cardUploadState[p.persona_id] || 'idle'
             const blobUrls = imgUrls[p.persona_id] || []
@@ -500,7 +500,7 @@ export default function Personas() {
                     </div>
                   </div>
                   <div className="form-group" style={{ marginTop: 20 }}>
-                    <label>LoRA weights (Replicate model ID)</label>
+                    <label>LoRA weights (URL to .safetensors, or leave empty and train)</label>
                     <input
                       value={form.lora_weights_url}
                       onChange={e => set('lora_weights_url', e.target.value)}
@@ -519,8 +519,7 @@ export default function Personas() {
                 <>
                   <h3 className="wizard-title">Upload character reference images</h3>
                   <p className="wizard-desc">
-                    Upload 2–5 photos of your AI influencer (face close-up + full body). These are stored as
-                    reference images alongside the persona's LoRA weights.
+                    Upload 15–25 photos of your AI influencer for the best likeness: different outfits, backgrounds, angles and hairstyles, a mix of close-ups and full body, not all selfies. At least 10 are needed to train a LoRA.
                     <span className="wizard-optional"> — optional, skip if not needed</span>
                   </p>
 
@@ -533,7 +532,7 @@ export default function Personas() {
                       const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'))
                       if (!files.length) return
                       refPreviews.forEach(URL.revokeObjectURL)
-                      const limited = files.slice(0, 5)
+                      const limited = files.slice(0, 25)
                       setRefFiles(limited)
                       setRefPreviews(limited.map(f => URL.createObjectURL(f)))
                     }}
@@ -542,7 +541,7 @@ export default function Personas() {
                       <>
                         <div className="char-upload-icon">📷</div>
                         <div className="char-upload-label">Click or drag photos here</div>
-                        <div className="char-upload-hint">2–5 images · face & full body · JPG/PNG</div>
+                        <div className="char-upload-hint">15–25 images · varied outfits & backgrounds · JPG/PNG</div>
                       </>
                     ) : (
                       <div className="char-preview-grid">
