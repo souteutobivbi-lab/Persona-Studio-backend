@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { listPersonas, createPersona, deletePersona, uploadCharacterImages,
-         listVoices, startLoraTraining, getLoraTrainingStatus,
-         aiGenerateFaces, startAiTrainingSet, getCharacterSheetStatus } from '../api/client'
+         listVoices, startLoraTraining, getLoraTrainingStatus } from '../api/client'
 import './Page.css'
 import './Personas.css'
 
@@ -27,7 +26,6 @@ const DEFAULT_FORM = {
   elevenlabs_voice_id: '',
   signature_situations: '', recurring_prop: '',
   avatar_color: AVATAR_GRADIENTS[0],
-  character_description: '',
 }
 
 function getToken() {
@@ -47,14 +45,6 @@ export default function Personas() {
   const [step, setStep]           = useState(0)
   const [form, setForm]           = useState({ ...DEFAULT_FORM })
   const [saving, setSaving]       = useState(false)
-
-  // AI persona (wizard step 4): generate faces, pick one, app makes the training images
-  const [aiMode, setAiMode]   = useState(false)
-  const [aiForm, setAiForm]   = useState({ gender: 'man', age: '30s', ethnicity: '', extra: '' })
-  const [aiFaces, setAiFaces] = useState(null)   // { description, urls }
-  const [aiPick, setAiPick]   = useState('')
-  const [aiBusy, setAiBusy]   = useState(false)
-  const [aiError, setAiError] = useState('')
 
   // Per-persona blob URLs: { [personaId]: [blobUrl, blobUrl, ...] }
   const [imgUrls, setImgUrls]     = useState({})
@@ -81,23 +71,6 @@ export default function Personas() {
     fetchPersonas()
     listVoices().then(setVoices).catch(() => {})
   }, [])
-
-  // While a persona's training images are being generated, check progress every 15s
-  useEffect(() => {
-    const gen = personas.filter(p => p.character_sheet_status === 'generating')
-    if (!gen.length) return
-    const t = setInterval(async () => {
-      for (const p of gen) {
-        const st = await getCharacterSheetStatus(p.persona_id).catch(() => null)
-        if (!st) continue
-        setPersonas(prev => prev.map(x => x.persona_id === p.persona_id
-          ? { ...x, character_sheet_status: st.character_sheet_status, ref_image_urls: st.ref_image_urls }
-          : x))
-        if (st.character_sheet_status !== 'generating') fetchPersonas()
-      }
-    }, 15000)
-    return () => clearInterval(t)
-  }, [personas])
 
   async function fetchPersonas() {
     setLoading(true)
@@ -133,7 +106,6 @@ export default function Personas() {
     setRefFiles([])
     setRefPreviews([])
     setCharStatus('')
-    setAiMode(false); setAiFaces(null); setAiPick(''); setAiError('')
     setVoiceFilter('All')
     setShowWizard(true)
   }
@@ -168,7 +140,7 @@ export default function Personas() {
     const files = Array.from(e.target.files || [])
     if (!files.length) return
     refPreviews.forEach(URL.revokeObjectURL)
-    const limited = files.slice(0, 25)
+    const limited = files.slice(0, 5)
     setRefFiles(limited)
     setRefPreviews(limited.map(f => URL.createObjectURL(f)))
   }
@@ -179,38 +151,16 @@ export default function Personas() {
     setRefPreviews(refPreviews.filter((_, i) => i !== idx))
   }
 
-  async function handleAiFaces() {
-    setAiBusy(true); setAiError(''); setAiPick('')
-    try {
-      setAiFaces(await aiGenerateFaces(aiForm))
-    } catch (e) {
-      setAiError(e.message || 'Could not generate faces')
-    } finally {
-      setAiBusy(false)
-    }
-  }
-
   async function handleCreate() {
     setSaving(true)
     try {
       const payload = {
         ...form,
-        character_description: (aiMode && aiFaces ? aiFaces.description : form.character_description) || '',
         signature_situations: form.signature_situations.split('\n').map(s => s.trim()).filter(Boolean),
       }
       const p = await createPersona(payload)
 
-      if (aiMode && aiPick && aiFaces) {
-        setCharStatus('preparing')
-        try {
-          await startAiTrainingSet(p.persona_id, { face_url: aiPick, description: aiFaces.description })
-          p.character_sheet_status = 'generating'
-          p.ref_image_urls = []
-        } catch (e) {
-          setCharStatus('skipped')
-          alert('Persona created, but training images could not start: ' + (e.message || e))
-        }
-      } else if (refFiles.length >= 2) {
+      if (refFiles.length >= 2) {
         setCharStatus('uploading')
         try {
           const result = await uploadCharacterImages(p.persona_id, refFiles)
@@ -260,7 +210,7 @@ export default function Personas() {
     const pid = uploadTargetId
     setCardUploadState(s => ({ ...s, [pid]: 'uploading' }))
     try {
-      await uploadCharacterImages(pid, files.slice(0, 25))
+      await uploadCharacterImages(pid, files.slice(0, 5))
       setCardUploadState(s => ({ ...s, [pid]: 'done' }))
       // Reload personas + blob URLs
       await fetchPersonas()
@@ -305,7 +255,7 @@ export default function Personas() {
         <div className="persona-grid">
           {personas.map(p => {
             const ts = trainingStatus[p.persona_id] || p.lora_training_status || 'none'
-            const hasRefs = p.ref_image_urls?.length >= 10
+            const hasRefs = p.ref_image_urls?.length >= 2
             const hasWeights = !!p.lora_weights_url
             const cardState = cardUploadState[p.persona_id] || 'idle'
             const blobUrls = imgUrls[p.persona_id] || []
@@ -352,16 +302,6 @@ export default function Personas() {
                     </div>
                   )}
 
-                  {p.character_sheet_status === 'generating' && (
-                    <div className="lora-train-status lora-train-status--training">
-                      <span className="spinner" style={{ width:12, height:12, borderWidth:2 }} />
-                      Generating training images… {p.ref_image_urls?.length || 0}/21
-                    </div>
-                  )}
-                  {p.character_sheet_status === 'failed' && !hasWeights && (
-                    <div className="lora-train-status lora-train-status--failed">Image generation failed</div>
-                  )}
-
                   {/* LoRA training status / button */}
                   {ts === 'training' && (
                     <div className="lora-train-status lora-train-status--training">
@@ -377,7 +317,7 @@ export default function Personas() {
                   {ts === 'failed' && (
                     <div className="lora-train-status lora-train-status--failed">Training failed</div>
                   )}
-                  {!hasWeights && ts !== 'training' && ts !== 'ready' && hasRefs && p.character_sheet_status !== 'generating' && (
+                  {!hasWeights && ts !== 'training' && ts !== 'ready' && hasRefs && (
                     <button className="btn btn-ghost lora-train-btn" onClick={() => handleTrainLora(p.persona_id)}>
                       Train LoRA
                     </button>
@@ -560,7 +500,7 @@ export default function Personas() {
                     </div>
                   </div>
                   <div className="form-group" style={{ marginTop: 20 }}>
-                    <label>LoRA weights (URL to .safetensors, or leave empty and train)</label>
+                    <label>LoRA weights (Replicate model ID)</label>
                     <input
                       value={form.lora_weights_url}
                       onChange={e => set('lora_weights_url', e.target.value)}
@@ -579,71 +519,10 @@ export default function Personas() {
                 <>
                   <h3 className="wizard-title">Upload character reference images</h3>
                   <p className="wizard-desc">
-                    Upload 15–25 photos of your AI influencer for the best likeness: different outfits, backgrounds, angles and hairstyles, a mix of close-ups and full body, not all selfies. At least 10 are needed to train a LoRA.
+                    Upload 2–5 photos of your AI influencer (face close-up + full body). These are stored as
+                    reference images alongside the persona's LoRA weights.
                     <span className="wizard-optional"> — optional, skip if not needed</span>
                   </p>
-
-                  <div style={{ display:'flex', gap:8, margin:'12px 0' }}>
-                    <button className={`btn ${!aiMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setAiMode(false)}>Upload photos</button>
-                    <button className={`btn ${aiMode ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setAiMode(true)}>Generate with AI</button>
-                  </div>
-
-                  {aiMode && (
-                    <div>
-                      <p className="wizard-desc">
-                        Describe the person. The app makes 4 faces to choose from (about $0.10), then about 20 varied
-                        images of the face you pick (about $0.80) to train the LoRA on.
-                      </p>
-                      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
-                        <div>
-                          <label>Gender</label>
-                          <select value={aiForm.gender} onChange={e => setAiForm(f => ({ ...f, gender: e.target.value }))}>
-                            <option value="man">Man</option>
-                            <option value="woman">Woman</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label>Age</label>
-                          <select value={aiForm.age} onChange={e => setAiForm(f => ({ ...f, age: e.target.value }))}>
-                            {['20s','30s','40s','50s','60s'].map(a => <option key={a} value={a}>{a}</option>)}
-                          </select>
-                        </div>
-                      </div>
-                      <label style={{ marginTop:10, display:'block' }}>Ethnicity / look (optional)</label>
-                      <input value={aiForm.ethnicity} placeholder="e.g. Black, South Asian, Mediterranean"
-                        onChange={e => setAiForm(f => ({ ...f, ethnicity: e.target.value }))} />
-                      <label style={{ marginTop:10, display:'block' }}>Hair and features (optional)</label>
-                      <input value={aiForm.extra} placeholder="e.g. short beard, shaved head, warm smile"
-                        onChange={e => setAiForm(f => ({ ...f, extra: e.target.value }))} />
-                      <button className="btn btn-primary" style={{ marginTop:12 }} onClick={handleAiFaces} disabled={aiBusy}>
-                        {aiBusy ? 'Generating faces…' : aiFaces ? 'Generate 4 new faces' : 'Generate 4 faces'}
-                      </button>
-                      {aiError && <p className="char-warn">{aiError}</p>}
-                      {aiFaces && (
-                        <>
-                          <p className="wizard-desc" style={{ marginTop:12 }}>Click the face to use:</p>
-                          <div style={{ display:'grid', gridTemplateColumns:'repeat(4, 1fr)', gap:8 }}>
-                            {aiFaces.urls.map(u => (
-                              <img key={u} src={u} alt="" onClick={() => setAiPick(u)}
-                                style={{ width:'100%', borderRadius:8, cursor:'pointer',
-                                         outline: aiPick === u ? '3px solid #9b59b6' : '3px solid transparent' }} />
-                            ))}
-                          </div>
-                          {aiPick && <p className="char-ok">✓ Face chosen. The training images are made when you create the persona.</p>}
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {!aiMode && (
-                    <div style={{ margin:'0 0 12px' }}>
-                      <label>Character description (sent with every image)</label>
-                      <input value={form.character_description} placeholder="e.g. a man, or a Black woman in her 30s"
-                        onChange={e => setForm(f => ({ ...f, character_description: e.target.value }))} />
-                    </div>
-                  )}
-
-                  {!aiMode && (<>
 
                   <div
                     className="char-upload-zone"
@@ -654,7 +533,7 @@ export default function Personas() {
                       const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'))
                       if (!files.length) return
                       refPreviews.forEach(URL.revokeObjectURL)
-                      const limited = files.slice(0, 25)
+                      const limited = files.slice(0, 5)
                       setRefFiles(limited)
                       setRefPreviews(limited.map(f => URL.createObjectURL(f)))
                     }}
@@ -663,7 +542,7 @@ export default function Personas() {
                       <>
                         <div className="char-upload-icon">📷</div>
                         <div className="char-upload-label">Click or drag photos here</div>
-                        <div className="char-upload-hint">15–25 images · varied outfits & backgrounds · JPG/PNG</div>
+                        <div className="char-upload-hint">2–5 images · face & full body · JPG/PNG</div>
                       </>
                     ) : (
                       <div className="char-preview-grid">
@@ -697,7 +576,6 @@ export default function Personas() {
                   {refFiles.length >= 2 && (
                     <p className="char-ok">✓ {refFiles.length} image{refFiles.length > 1 ? 's' : ''} selected — reference photos will be stored with this persona.</p>
                   )}
-                  </>)}
                 </>
               )}
 
@@ -772,7 +650,7 @@ export default function Personas() {
                 <button
                   className="btn btn-ghost"
                   style={{ marginLeft:'auto', marginRight:8 }}
-                  onClick={() => { setRefFiles([]); setRefPreviews([]); setAiMode(false); setAiPick(''); setStep(s => s + 1) }}
+                  onClick={() => { setRefFiles([]); setRefPreviews([]); setStep(s => s + 1) }}
                 >
                   Skip
                 </button>
@@ -782,7 +660,7 @@ export default function Personas() {
                 <button
                   className="btn btn-primary"
                   onClick={() => setStep(s => s + 1)}
-                  disabled={step === 4 && ((refFiles.length > 0 && refFiles.length < 2) || (aiMode && !aiPick))}
+                  disabled={step === 4 && refFiles.length > 0 && refFiles.length < 2}
                 >
                   Next →
                 </button>

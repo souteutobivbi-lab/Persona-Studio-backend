@@ -955,9 +955,20 @@ def proxy_ref_image(
     if not urls or idx >= len(urls):
         raise HTTPException(status_code=404, detail="No image at that index")
     raw = urls[idx]
-    # Extract the R2 object key from the full URL
     sep = f"{R2_ACCOUNT_ID}.r2.cloudflarestorage.com/{R2_BUCKET_NAME}/"
-    key = raw.split(sep)[-1] if sep in raw else raw.lstrip("/")
+    pub = (R2_PUBLIC_URL.rstrip("/") + "/") if R2_PUBLIC_URL else ""
+    if sep in raw:
+        key = raw.split(sep)[-1]                      # classic R2 address
+    elif pub and raw.startswith(pub):
+        key = raw[len(pub):]                          # public R2 address (AI-made photos)
+    elif raw.startswith("https://"):
+        # any other public image (for example a fal link): fetch it and pass it on
+        r = httpx.get(raw, timeout=30, follow_redirects=True)
+        if r.status_code != 200:
+            raise HTTPException(status_code=404, detail="Image not available")
+        return FastAPIResponse(content=r.content, media_type=r.headers.get("content-type", "image/jpeg"))
+    else:
+        key = raw.lstrip("/")
     obj = _r2_client().get_object(Bucket=R2_BUCKET_NAME, Key=key)
     content_type = obj.get("ContentType", "image/jpeg")
     return FastAPIResponse(content=obj["Body"].read(), media_type=content_type)
