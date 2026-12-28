@@ -52,6 +52,32 @@ REPLICATE_API_TOKEN  = os.getenv("REPLICATE_API_TOKEN", "")
 REPLICATE_OWNER      = os.getenv("REPLICATE_OWNER", "")  # your Replicate username/org
 FLUX_TRAINER_VERSION = "ostris/flux-dev-lora-trainer:b6af14222e6bd9be257cbc1ea4afda3cd0503e1133083f7abb5d4651d4613825"
 
+# ── Column-type safety ────────────────────────────────────────────────────────
+# On the live Postgres database some of the persona list columns are real arrays, while the model
+# declares them as text. Writing the text default "[]" into an array column fails with
+# '"[" must introduce explicitly-specified array dimensions', so detect it and write what the column wants.
+_ARRAY_COLS: Optional[set] = None
+
+
+def _array_cols() -> set:
+    global _ARRAY_COLS
+    if _ARRAY_COLS is None:
+        try:
+            from sqlalchemy import inspect as _sa_inspect
+            from sqlalchemy.dialects.postgresql import ARRAY
+            from ..db import engine
+            cols = _sa_inspect(engine).get_columns("persona")
+            _ARRAY_COLS = {c["name"] for c in cols if isinstance(c["type"], ARRAY)}
+        except Exception:
+            _ARRAY_COLS = set()
+    return _ARRAY_COLS
+
+
+def _list_value(column: str, items: list):
+    """A python list for array columns, a JSON string for text columns."""
+    return list(items) if column in _array_cols() else json.dumps(list(items))
+
+
 # ── R2 helpers (reuse same config as videos.py) ──────────────────────────────
 R2_ACCOUNT_ID        = os.getenv("R2_ACCOUNT_ID", "")
 R2_ACCESS_KEY_ID     = os.getenv("R2_ACCESS_KEY_ID", "")
@@ -129,12 +155,15 @@ def create_persona(body: PersonaCreate, user: User = Depends(get_current_user), 
         audience=body.audience,
         voice_tone=body.voice_tone,
         lora_style=body.lora_style,
-        lora_weights_url=body.lora_weights_url,
+        # only a real weights link counts; a Replicate-style name here would block training and break image generation
+        lora_weights_url=body.lora_weights_url.strip() if body.lora_weights_url.strip().startswith("http") else "",
         elevenlabs_voice_id=body.elevenlabs_voice_id,
         signature_situations=json.dumps(body.signature_situations),
         recurring_prop=body.recurring_prop,
         avatar_color=body.avatar_color,
         character_description=(body.character_description or "").strip()[:300],
+        ref_image_urls=_list_value("ref_image_urls", []),
+        lora_ref_imgs=_list_value("lora_ref_imgs", []),
     )
     session.add(p); session.commit(); session.refresh(p)
     return _fmt(p)
@@ -166,7 +195,7 @@ async def upload_character_images(
 
     # Store reference image URLs — used alongside the persona's LoRA weights
     # for consistent face+body generation via Replicate Flux Dev LoRA.
-    p.ref_image_urls = urls
+    p.ref_image_urls = _list_value("ref_image_urls", urls)
     p.character_sheet_status = "ready"
     session.add(p); session.commit()
 
@@ -845,18 +874,18 @@ def _run_ai_training_set(persona_id: int, face_url: str, count: int):
 
     try:
         urls.append(_store(face_url, "ai_face.jpg"))
-        _update(ref_image_urls=list(urls))
+        _update(ref_image_urls=_list_value("ref_image_urls", urls))
         jobs = AI_VARIATIONS[:count]
         with ThreadPoolExecutor(max_workers=4) as ex:
             futs = [ex.submit(_one, i, pr, ar) for i, (pr, ar) in enumerate(jobs)]
             for f in as_completed(futs):
                 try:
                     urls.append(f.result())
-                    _update(ref_image_urls=list(urls))
+                    _update(ref_image_urls=_list_value("ref_image_urls", urls))
                 except Exception as e:
                     print(f"[ai-set] persona {persona_id}: {e}")
         ok = len(urls) >= MIN_TRAIN_IMAGES
-        _update(ref_image_urls=list(urls), character_sheet_status="ready" if ok else "failed")
+        _update(ref_image_urls=_list_value("ref_image_urls", urls), character_sheet_status="ready" if ok else "failed")
     except Exception as e:
         print(f"[ai-set] persona {persona_id} failed: {e}")
         _update(character_sheet_status="failed")
@@ -882,7 +911,7 @@ def ai_training_set(
     if body.description.strip():
         p.character_description = body.description.strip()[:300]
     p.character_sheet_status = "generating"
-    p.ref_image_urls = []
+    p.ref_image_urls = _list_value("ref_image_urls", [])
     session.add(p); session.commit()
     threading.Thread(target=_run_ai_training_set, args=(pid, body.face_url, count), daemon=True).start()
     return {"status": "generating", "count": count + 1,
