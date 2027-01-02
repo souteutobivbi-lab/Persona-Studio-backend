@@ -126,6 +126,11 @@ export default function Create() {
   const [bgOffset, setBgOffset]             = useState(0)
   const [ttsAudioUrl, setTtsAudioUrl]       = useState(null)  // blob URL of generated voiceover
   const [ttsGenerating, setTtsGenerating]   = useState(false)
+  // Voice settings (sent to the preview AND to the final video)
+  const [ttsModel, setTtsModel]             = useState('eleven_turbo_v2')
+  const [ttsStability, setTtsStability]     = useState(0.5)
+  const [ttsSimilarity, setTtsSimilarity]   = useState(0.75)
+  const [ttsSpeed, setTtsSpeed]             = useState(1.0)
   const [ttsAudioEl, setTtsAudioEl]         = useState(null)
   const [cloneName, setCloneName]           = useState('')
   const [cloneDesc, setCloneDesc]           = useState('')
@@ -285,6 +290,10 @@ export default function Create() {
         script_text: chosenScriptText,
         voice_id: isTalkingHead ? (voiceId || undefined) : (cinematicVoiceId || voiceId || undefined),
         voice_audio_url: voiceAudioUrl || undefined,
+        voice_settings: isTalkingHead ? {
+          model_id: ttsModel, stability: ttsStability,
+          similarity_boost: ttsSimilarity, speed: ttsSpeed,
+        } : undefined,
         mode,
         voiceover_enabled: isTalkingHead ? true : cinematicVoiceover,
         num_scenes: scenes,          // ← wire scene count through to pipeline
@@ -785,6 +794,39 @@ export default function Create() {
               </div>
             </details>
 
+            {/* Voice settings */}
+            <div style={{ marginTop:16, background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'14px 18px' }}>
+              <div style={{ fontWeight:600, fontSize:14, marginBottom:10 }}>Voice settings</div>
+              <label style={{ fontSize:13, fontWeight:600 }}>Model</label>
+              <select value={ttsModel} onChange={e => setTtsModel(e.target.value)} style={{ width:'100%', marginTop:4 }}>
+                <option value="eleven_turbo_v2">Fast (Turbo v2), English</option>
+                <option value="eleven_multilingual_v2">High quality (Multilingual v2), other languages too</option>
+              </select>
+              {[
+                ['Stability', ttsStability, setTtsStability, 0, 1, 0.05, 'Lower is more expressive, higher is steadier'],
+                ['Similarity', ttsSimilarity, setTtsSimilarity, 0, 1, 0.05, 'Higher sticks closer to the original voice'],
+                ['Speed', ttsSpeed, setTtsSpeed, 0.7, 1.2, 0.05, 'Below 1.00 is slower, above 1.00 is faster'],
+              ].map(([label, val, setVal, min, max, step, hint]) => (
+                <div key={label} style={{ marginTop:12 }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', fontSize:13 }}>
+                    <strong>{label}</strong><span>{Number(val).toFixed(2)}</span>
+                  </div>
+                  <input type="range" min={min} max={max} step={step} value={val}
+                    onChange={e => setVal(parseFloat(e.target.value))} style={{ width:'100%' }} />
+                  <div style={{ fontSize:12, color:'var(--fg-muted)' }}>{hint}</div>
+                </div>
+              ))}
+              <div style={{ display:'flex', alignItems:'center', gap:12, marginTop:12 }}>
+                <button className="btn btn-ghost" style={{ fontSize:12, padding:'6px 12px' }}
+                  onClick={() => { setTtsModel('eleven_turbo_v2'); setTtsStability(0.5); setTtsSimilarity(0.75); setTtsSpeed(1.0) }}>
+                  Reset to defaults
+                </button>
+                <span style={{ fontSize:12, color:'var(--fg-muted)' }}>
+                  Click Generate or Regenerate voiceover to hear changes. The final video uses these same settings.
+                </span>
+              </div>
+            </div>
+
             {/* Generated voiceover player */}
             {ttsAudioUrl && (
               <div style={{ marginTop:16, background:'var(--bg-hover)', borderRadius:'var(--radius-sm)', padding:'16px 20px' }}>
@@ -818,7 +860,10 @@ export default function Create() {
                     if (ttsAudioUrl) { URL.revokeObjectURL(ttsAudioUrl); setTtsAudioUrl(null) }
                     try {
                       const scriptText = scriptOptions[chosenScript]?.script || ''
-                      const blob = await generateTTS(voiceId, scriptText)
+                      const blob = await generateTTS(voiceId, scriptText, {
+                        model_id: ttsModel, stability: ttsStability,
+                        similarity_boost: ttsSimilarity, speed: ttsSpeed,
+                      })
                       const url = URL.createObjectURL(blob)
                       setTtsAudioUrl(url)
                       setVoiceAudioUrl(url)

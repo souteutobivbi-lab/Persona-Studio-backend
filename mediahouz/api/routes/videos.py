@@ -331,11 +331,23 @@ def _auto_narrate(visual_description: str, scene_index: int, total_scenes: int) 
     return ""
 
 
-def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
+def _generate_voiceover(text: str, voice_id: str, dest: Path, voice_settings: dict | None = None) -> bool:
     _ledger_add("tts_calls")
     """Generate TTS audio for a scene. Returns True if successful."""
     if not text or not ELEVENLABS_API_KEY:
         return False
+    vs = voice_settings if isinstance(voice_settings, dict) else {}
+    def _num(v, lo, hi, default):
+        try:
+            return max(lo, min(hi, float(v)))
+        except (TypeError, ValueError):
+            return default
+    _vo_model = vs.get("model_id") if vs.get("model_id") in ("eleven_turbo_v2", "eleven_multilingual_v2") else "eleven_multilingual_v2"
+    _vo_settings = {"stability": _num(vs.get("stability"), 0.0, 1.0, 0.5),
+                    "similarity_boost": _num(vs.get("similarity_boost"), 0.0, 1.0, 0.75)}
+    _speed = _num(vs.get("speed"), 0.7, 1.2, 1.0)
+    if abs(_speed - 1.0) > 0.001:
+        _vo_settings["speed"] = _speed
     try:
         resp = httpx.post(
             f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
@@ -345,8 +357,8 @@ def _generate_voiceover(text: str, voice_id: str, dest: Path) -> bool:
             },
             json={
                 "text": text,
-                "model_id": "eleven_multilingual_v2",
-                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+                "model_id": _vo_model,
+                "voice_settings": _vo_settings,
             },
             timeout=60,
         )
@@ -1169,6 +1181,7 @@ def _run_generation(
     mode: str = "",               # "talking_head" enables lip sync pipeline
     voiceover_enabled: bool = True,  # cinematic: generate TTS narration per scene
     lipsync_quality: str = "",       # talking head: "premium" (Fabric) | "standard" (Kling Avatar)
+    voice_settings: dict | None = None,  # ElevenLabs model / stability / similarity / speed
 ):
     from sqlmodel import Session as _Sess
     from ..db import engine
@@ -1241,7 +1254,7 @@ def _run_generation(
             ).strip()
             _log(video_id, f"Full script ({len(full_script)} chars): {full_script[:200]}…")
             full_audio_path = out_dir / "full_voiceover.mp3"
-            has_audio = bool(full_script) and _generate_voiceover(full_script, voice_id, full_audio_path)
+            has_audio = bool(full_script) and _generate_voiceover(full_script, voice_id, full_audio_path, voice_settings)
             _log(video_id, f"Audio generated: {has_audio}, voice_id: {voice_id}")
             if has_audio:
                 try:
@@ -1453,7 +1466,7 @@ def _run_generation(
 
             audio_path  = out_dir / f"scene_{i}_audio.mp3"
             scene_final = out_dir / f"scene_{i}.mp4"
-            has_audio   = voiceover_enabled and voiceover and _generate_voiceover(voiceover, voice_id, audio_path)
+            has_audio   = voiceover_enabled and voiceover and _generate_voiceover(voiceover, voice_id, audio_path, voice_settings)
             raw_video   = out_dir / f"scene_{i}_raw.mp4"
 
             _log(video_id, f"Scene {i} LoRA image URL: {scene_img_url}")
@@ -1586,6 +1599,7 @@ class GenerateRequest(BaseModel):
     background:           Optional[str]  = None   # setting description
     script_text:          Optional[str]  = None   # full chosen script (talking head)
     voice_id:             Optional[str]  = None   # ElevenLabs voice override
+    voice_settings:       Optional[dict] = None   # {model_id, stability, similarity_boost, speed}
     mode:                 Optional[str]  = None
     voiceover_enabled:    bool           = True   # cinematic: generate TTS narration per scene
     num_scenes:           int            = 4       # lifestyle: how many scenes to generate (2-6)
@@ -1866,6 +1880,7 @@ def start_generation(
             body.mode or "",
             body.voiceover_enabled,
             (body.lipsync_quality or "").strip().lower(),
+            body.voice_settings,
         ),
         daemon=True,
     )
